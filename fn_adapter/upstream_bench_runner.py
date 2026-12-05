@@ -333,17 +333,28 @@ def load_suite_items(suite: str, *, limit: int = 0) -> list[dict[str, Any]]:
                 "answer": gold,
             })
     elif suite == "livecodebench":
-        ds = load_dataset("livecodebench/code_generation_lite", version_tag="release_v6", split="test", trust_remote_code=True)
-        for i, row in enumerate(ds):
-            items.append({
-                "i": i,
-                "task_id": str(row.get("question_id") or f"lcb_{i}"),
-                "question_content": str(row["question_content"]),
-                "starter_code": str(row.get("starter_code") or ""),
-                "public_test_cases": row.get("public_test_cases"),
-                "private_test_cases": row.get("private_test_cases"),
-                "metadata": row.get("metadata"),
-            })
+        # Load v6 (`test6.jsonl`, 175 contamination-free problems) directly via HF Hub so datasets>=4.0 works without legacy script support.
+        from huggingface_hub import hf_hub_download
+
+        local_jsonl = hf_hub_download(
+            repo_id="livecodebench/code_generation_lite",
+            filename="test6.jsonl",
+            repo_type="dataset",
+        )
+        with open(local_jsonl, "r", encoding="utf-8") as fh:
+            for i, line in enumerate(fh):
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                items.append({
+                    "i": i,
+                    "task_id": str(row.get("question_id") or f"lcb_{i}"),
+                    "question_content": str(row["question_content"]),
+                    "starter_code": str(row.get("starter_code") or ""),
+                    "public_test_cases": row.get("public_test_cases"),
+                    "private_test_cases": row.get("private_test_cases"),
+                    "metadata": row.get("metadata"),
+                })
     else:
         raise ValueError(f"Unknown suite: {suite}")
 
