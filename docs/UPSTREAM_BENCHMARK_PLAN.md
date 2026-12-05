@@ -10,10 +10,10 @@
 
 ## 1. 현재 수행 완료 vs 진행 중 현황
 
-| 구분 | 벤치마크 세트 | 수행 여부 | 현재 실측 결과 (Hikari `IQ3_S`, `v0.2.29-mtp49k` + `:18091`) |
+| 구분 | 벤치마크 세트 | 수행 여부 | 현재 실측 결과 (로컬 `2× RTX 3090`, `IQ3_S`, `:18091`) |
 |---|---|---|---|
 | **자체 멀티파일 에이전트 코딩** | `hard10` (10) + `unseen6` (6) = 16과제 | **완료** | Stock `T=1` **`3/16 (18.8%)`** → 2단 위임 `T=2` **`9/16 (56.3%)`** → 3단 **FLoTriS-APEX** 단일실행 **`12/16 (75.0%, 4.0×)`**, 오라클 포획 `100%`, 역전 `0` |
-| **자체 직접 코딩·회귀 가드** | `direct8` (8) + `3-Probe` (한국어·수학·비전) | **완료** | `direct8 6/8` (회귀 `0%`), `3-Probe 3/3`, 한자 혼입 `0` |
+| **자체 직접 코딩·회귀 가드** | `direct8` (8) + `3-Probe` (한국어·수학·비전) | **완료** | `direct8 6/8` (회귀 `0%`), `3-Probe 3/3` |
 | **공식 Phase 1 (`HumanEval+` 2종)** | `HumanEval+ Direct` (`164`) + `HumanEval+ Think` (`164`) | **완료 (820회)** | **Direct**: `T1 155/164 (94.51%, 131.3 t/s, 282.9s)` vs `proxy_default 152/164 (92.68%, 133.8 t/s, 286.7s)` vs 강제 `T2 152/164 (92.68%, 93.7 t/s, 375.8s)`<br>**Think**: `T1 154/164 (93.90%, 1,254.8 tok, 1,666.2s)` → **`T2 156/164 (95.12%, +3/-1, 763.0 tok [-39.2%], 1,527.4s [-8.3%], cap 1→0)`** |
 | **공식 Phase 2 (`24k` Gate-2 3종)** | `LiveCodeBench v6` (`40`), `AIME 2025` (`30`), `GPQA-Diamond` (`50`) | **Colab 진행 중** | Colab 소비자 `IQ3_S` + 원본 `Niko1221/Strata` ([`03_colab_upstream_eval_apex.ipynb`](../colab/03_colab_upstream_eval_apex.ipynb))로 `T1/T2/T3_cd/APEX` 측정 |
 
@@ -33,7 +33,7 @@
 
 ---
 
-## 3. 단계별 실행 계획 (Hikari `2× RTX 3090`, `v0.2.29-mtp49k` + `:18091`)
+## 3. 단계별 실행 계획 (로컬 `2× RTX 3090`, `IQ3_S` + `:18091`)
 
 ### 비교군 (4 Arms, 동일 서버·동일 시드·동일 샘플러)
 - **Arm 0 (`Stock T=1`)**: `loop_passes=1, super_scale=0.0` (원본 기준선)
@@ -64,7 +64,7 @@
 
 ## 4. 공정성 · 운영 안전 규약
 1. **데이터 누수 차단**: 모든 평가 문항은 원본 공개 평가 하네스(`evalplus`, `LiveCodeBench`, `AIME`, `GPQA`)의 공식 채점기만 최종 1회 실행하며, APEX 테스트 생성기에는 문제 지문과 공개 입출력 예시만 전달한다.
-2. **운영 안전 가드레일**: 매 Tier 전후 `EXPERT_BLOB_FDS=0` (`--resident-experts`), `write_bytes` 증가량, `3-Probe 3/3` (한자 `0`건), VRAM/RAM 여유량를 기록한다.
+2. **운영 안전 가드레일**: 매 Tier 전후 `3-Probe 3/3`, VRAM/RAM 여유량, 원본 저장소 무수정을 확인한다.
 3. **통계 보고 규약**: 단순 점수 외에 쌍별 승패(`+win / -loss`), 토큰 절감률(`%`), 벽시계 시간, 오라클 포획률, 역전 건수를 빠짐없이 함께 보고한다.
 
 ---
@@ -73,5 +73,5 @@
 
 | 트랙 | 장비 · 환경 | 담당 스위트 | 핵심 구성 |
 |---|---|---|---|
-| **Track A (실행 중)** | **Hikari** (`2× RTX 3090`, `IQ3_S`, `:18091`) | Phase 1: `HumanEval+ Direct (164)` `[T1, proxy_default, T2]` + `HumanEval+ Think (164)` `[T1, T2]` | 로컬 실서빙 프록시(`:18091`) 동일 경로 실측 |
-| **Track B (Colab)** | **Google Colab Pro+** (`H200 141GB` 1순위 / `RTX PRO 6000 96GB` / `A100 80GB`) | Phase 2 (`24k` Gate-2: `LCB 40 + AIME 30 + GPQA 50`) 및 선택 Phase 3 (`64k` 731문항) | [`colab/03_colab_upstream_eval_apex.ipynb`](../colab/03_colab_upstream_eval_apex.ipynb) — FP8 대신 **소비자 `ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF (IQ3_S)`** + 패치된 `alesha-pro/Strata` (`--loop-passes 3 --resident-experts --ple-io mmap`). H200에서는 **2× 병렬 Strata 인스턴스 + Least-Busy 밸런서(`:18090`)** 자동 기동 |
+| **Track A (완료)** | **로컬 2× RTX 3090** (`IQ3_S`, `:18091`) | Phase 1: `HumanEval+ Direct (164)` `[T1, proxy_default, T2]` + `HumanEval+ Think (164)` `[T1, T2]` | 로컬 실서빙 프록시(`:18091`) 동일 경로 실측 |
+| **Track B (Colab)** | **Google Colab Pro+** (`H200` / `H100` / `G4 96GB` / `A100 80GB`) | Phase 2 (`24k` Gate-2: `LCB 40 + AIME 30 + GPQA 50`) 및 선택 Phase 3 (`64k` 731문항) | [`colab/03_colab_upstream_eval_apex.ipynb`](../colab/03_colab_upstream_eval_apex.ipynb) — **소비자 `ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF (IQ3_S)`** + 원본 `Niko1221/Strata` (`--loop-passes 3 --resident-experts --ple-io mmap`) |

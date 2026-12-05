@@ -41,8 +41,8 @@
     <text x="454" y="48" fill="#d2a8ff" font-family="Consolas, monospace" font-size="16" font-weight="700">100% · 0 Reversals</text>
 
     <rect x="660" y="0" width="212" height="62" rx="10" fill="#161b22" stroke="#30363d"/>
-    <text x="674" y="23" fill="#8b949e" font-family="'Malgun Gothic', sans-serif" font-size="11">가드레일 · 자동화 테스트</text>
-    <text x="674" y="48" fill="#e3b341" font-family="Consolas, monospace" font-size="15" font-weight="700">한자 0 · FD 0 · 128 Test</text>
+    <text x="674" y="23" fill="#8b949e" font-family="'Malgun Gothic', sans-serif" font-size="11">격리 검증 · 자동화 테스트</text>
+    <text x="674" y="48" fill="#e3b341" font-family="Consolas, monospace" font-size="15" font-weight="700">130 Test · 0 Mutation</text>
   </g>
 
   <!-- Right mini tri-shift diagram -->

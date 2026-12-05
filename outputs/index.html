@@ -189,7 +189,7 @@
       <h1>FLoTriS</h1>
       <p class="lead">
         <strong>Qwen 3.8 Flash-Next 3단 루프 변속 프록시 &amp; 자체 설계 <code>FLoTriS-APEX</code> 검증(3후보·반례·CEGIS) 엔진.</strong>
-        로컬 3비트 모델(<code>IQ3_S</code>, RTX 3090×2)의 기본 속도와 한자 혼입 금지 정책은 지키면서,
+        로컬 3비트 모델(<code>IQ3_S</code>, RTX 3090×2)의 기본 속도는 그대로 지키면서,
         2단 위임 루프 변속과 3단 <code>FLoTriS-APEX</code>로 고난도 버그 해결률을 <strong>4.0배</strong> 끌어올린 구조를 직접 탐색합니다.
       </p>
     </div>
@@ -213,9 +213,9 @@
       <div class="s">26/26 · A_base 대비 역전 0건</div>
     </div>
     <div class="kpi">
-      <div class="k">하드웨어 · 테스트</div>
-      <div class="v">128 PASS</div>
-      <div class="s">4.1 MB 어댑터 · 한자 0 · NVMe FD 0</div>
+      <div class="k">격리 검증 · 테스트</div>
+      <div class="v">130 PASS</div>
+      <div class="s">원본 무수정 격리 · 순정 Strata 호환</div>
     </div>
   </section>
 
@@ -242,7 +242,7 @@
   <!-- Interactive Module 2: APEX Step-Through -->
   <section class="card">
     <h2>2. 자체 설계 FLoTriS-APEX 3후보 + 반례 테스트 + CEGIS 자가 수리 단계별 체험</h2>
-    <p class="desc">실제 Hikari 실측 과제 4건을 골라 1~5단계를 눌러 보면, <code>FLoTriS-APEX</code>가 어떻게 통과 패치를 고르거나 고쳐내는지(그리고 어디서 한계에 닿는지) 확인할 수 있습니다.</p>
+    <p class="desc">실제 로컬 <code>2× RTX 3090</code> 실측 과제 4건을 골라 1~5단계를 눌러 보면, <code>FLoTriS-APEX</code>가 어떻게 통과 패치를 고르거나 고쳐내는지(그리고 어디서 한계에 닿는지) 확인할 수 있습니다.</p>
     <div class="btn-row" id="caseBtns">
       <button class="pill active" data-case="dijkstra">dijkstra_k_shortest (CEGIS 자가 치유)</button>
       <button class="pill" data-case="btree">b_tree_split_merge (Auto-Salvage + 4.1MB)</button>
@@ -304,7 +304,7 @@ const ROUTES = {
       ["loop_passes", "1 (프록시 자동 주입 · 명시 시 존중)"],
       ["super_scale", "0.0 (어댑터 비활성)"],
       ["실측 속도", "79~126 tok/s (MTP 49K +2.5%)"],
-      ["가드레일", "한자 혼입 금지 · 262K · 비전 · NVMe FD=0"],
+      ["가드레일", "262K 문맥 · 비전 · 기본 품질 무회귀"],
       ["적합 용도", "일반 대화, 번역·요약, 빠른 질의응답"]
     ],
     cmd: `curl -s http://127.0.0.1:18091/v1/chat/completions \\
@@ -363,7 +363,7 @@ const ROUTES = {
       ["감지 조건", "직전 tool 응답에 ok:false / exit_code!=0 / Traceback"],
       ["loop_passes", "3 (error_recovery_boost 자동 승격)"],
       ["통계 기록", "/fn-proxy/stats -> adaptive_error_boosts += 1"],
-      ["실측 확인", "Hikari :18091에서 미위임 0회 vs 위임 1회 검증"],
+      ["실측 확인", "로컬 :18091에서 미위임 0회 vs 위임 1회 검증"],
       ["안전 장치", "일반 채팅·미위임 도구에는 절대 발동 안 함"],
       ["적합 용도", "pytest 실패 직후 원인 재진단 및 탈출"]
     ],

@@ -36,7 +36,7 @@
   <a href="#기반-프로젝트-및-감사">감사</a>
 </p>
 
-**FLoTriS**(*Flash-Next · Loop · Tri · Shift*)는 로컬 3비트 `Qwen3.8-Flash-Next (IQ3_S)`의 본체 가중치와 기존 정책(한국어 한자 혼입 금지, `--resident-experts` NVMe 보호)을 건드리지 않고, 추론 제어와 검증 계층을 **3단 변속 구조**로 분리해 일상 속도와 고난도 코딩 정확도를 함께 끌어올리는 플러그인입니다.
+**FLoTriS**(*Flash-Next · Loop · Tri · Shift*)는 로컬 3비트 `Qwen3.8-Flash-Next (IQ3_S)`의 본체 가중치를 건드리지 않고, 추론 제어와 검증 계층을 **3단 변속 구조**로 분리해 일상 속도와 고난도 코딩 정확도를 함께 끌어올리는 플러그인입니다.
 
 ```bash
 flotris-apex \
@@ -125,6 +125,7 @@ flotris-proxy \
 ```
 
 - `--omit-super-scale`은 순정 `Niko1221/Strata`나 일반 OpenAI 호환 서버 앞단에서 권장합니다(커스텀 `super_adapter` 패치 서버에서는 생략).
+- **선택 애드온 (한국어 출력 품질)**: Qwen 3.8 Flash-Next 한국어 응답의 한자어 혼입 방지 기능은 별도 프로젝트 [`Burntgogi/qwen38-fn-ko-output`](https://github.com/Burntgogi/qwen38-fn-ko-output)에서 독립적으로 제공합니다.
 - 상세 배포 및 롤백 절차는 [RUNBOOK.md](RUNBOOK.md)를 참고하세요.
 
 ---
@@ -133,7 +134,7 @@ flotris-proxy \
 
 | 단계 / 목적 | 호출 방식 | 적용 동작 |
 | --- | --- | --- |
-| **1단** 일반 채팅 · 빠른 질의 | `POST http://127.0.0.1:18091/v1/chat/completions` (기본 요청) | `loop_passes=1` 풀스피드 (`123~134 tok/s`), 한자 혼입 금지 유지 |
+| **1단** 일반 채팅 · 빠른 질의 | `POST http://127.0.0.1:18091/v1/chat/completions` (기본 요청) | `loop_passes=1` 풀스피드 (`123~134 tok/s`), 지연 0% |
 | **1단** 미위임 단발 도구 호출 | `tools` 포함 기본 요청 (위임 헤더 없음) | `loop_passes=1` 고속 유지 + 도구 출력 축약 + 깨진 JSON 인자 수리 |
 | **2단** 위임 코딩 에이전트 턴 | 헤더 `X-FN-Loop-Delegate: 1` (또는 `X-FN-Profile: agent`, `-agent` 모델명, 바디 `fn_loop_delegate: true`) | 정상 턴 `T=2` (사고 토큰 `-39%`), 직전 도구 오류·실패 시 `T=3` 자동 승격 |
 | **3단** `FLoTriS-APEX` Git 검증 (CLI) | `flotris-apex --repo . --issue "..." --test-cmd "pytest -q" --candidate A=a.diff --candidate B=b.diff` | 격리 체크아웃 검증 + 독립 반례 + Differential + Pareto CEGIS (`--apply` 전 원본 무수정) |
@@ -156,7 +157,7 @@ flotris-proxy \
 
 - **누적 선택 정확도**: 총 36회 과제 평가에서 **누적 오라클 포획 `26/26 (100.0%)`**, `A_base` 대비 **역전 `0건`** (보완 합산 최대 `14/16 = 87.5%`, `unseen6 6/6`).
 - **CEGIS 자가 치유 실증**: `dijkstra_k_shortest` (2회 독립 재현) 및 `cron_dst_planner`에서 실패 후보를 통과 패치로 수정.
-- **가드레일 & 라이브 검증**: 범용 Git 저장소 API(`POST /fn-proxy/apex-repo-verify`) 라이브 실증 `21/21 (20.61s, 원본 무수정)`, `3-Probe 3/3` (한자 혼입 `0`건), `direct8 6/8` (회귀 `0%`), `EXPERT_BLOB_FDS=0`, 누적 `write_bytes ≈ 96 KB`, 로컬 `pytest 130 passed`.
+- **가드레일 & 라이브 검증**: 범용 Git 저장소 API(`POST /fn-proxy/apex-repo-verify`) 라이브 실증 `21/21 (20.61s, 원본 무수정)`, 일반 한국어·수학·비전 `3-Probe 3/3`, 비사고 직접 코딩 `direct8 6/8` (회귀 `0%`), 로컬 `pytest 130 passed`.
 - **확인된 한계**: `sliding_quantile_heap`과 `rational_rref_solver`는 클린 단일 실행에서 3후보 모두 히든 실패(`oracle=0`)로 현 3비트 `IQ3_S` 모델의 실측 상한선입니다. 또한 `FLoTriS-APEX` 전체 3후보 실행은 단일 슬롯 기준 평균 5분(315~337초)이 소요되어 비동기 버그·PR 검증에 적합합니다.
 
 ### 2. 공식 5종 벤치마크 검증 현황 (`IQ3_S`, 상세 규약: [docs/UPSTREAM_BENCHMARK_PLAN.md](docs/UPSTREAM_BENCHMARK_PLAN.md))
@@ -209,6 +210,7 @@ flotris-proxy \
 - **[`jasontitus/loopedqwen`](https://github.com/jasontitus/loopedqwen)**: Looped Qwen 아키텍처, `LoopCD-Hidden` 및 저비트 양자화 루프 스케일링 통찰을 참고했습니다.
 - **[`Qwen/Qwen3.8-Flash-Next`](https://huggingface.co/Qwen/Qwen3.8-Flash-Next) & [`ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF)**: 기반 모델과 고효율 `IQ3_S` GSQ-RCO 양자화 가중치를 제공했습니다.
 - **[`harness-hub/Qwen3.8-27B-super-adapter`](https://huggingface.co/harness-hub/Qwen3.8-27B-super-adapter)**: Dense-Spine 초경량 어댑터 설계 방향에 영감을 주었습니다.
+- **[`Burntgogi/qwen38-fn-ko-output`](https://github.com/Burntgogi/qwen38-fn-ko-output)**: 한국어 사용자용 한자어 혼입 금지 정책을 별도 선택 프로젝트로 함께 운영합니다.
 
 ---
 
