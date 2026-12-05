@@ -176,12 +176,21 @@ def _decode_lcb_tests(raw: Any) -> list[dict[str, Any]]:
     return []
 
 
-def grade_livecodebench_item(item: Mapping[str, Any], response_text: str, *, timeout_s: float = 6.0) -> tuple[bool, str]:
-    """Grade one LiveCodeBench v6 Python submission against all public + private test cases."""
+def grade_livecodebench_detailed(
+    item: Mapping[str, Any],
+    response_text: str,
+    *,
+    timeout_s: float = 6.0,
+    stop_on_fail: bool = True,
+) -> tuple[int, int, str]:
+    """Grade one LiveCodeBench Python submission using file-backed test payloads (avoids ARG_MAX E2BIG).
+
+    Returns `(passed_count, total_count, first_error)`.
+    """
     code = extract_python_code_block(strip_thinking(response_text))
     tests = _decode_lcb_tests(item.get("public_test_cases")) + _decode_lcb_tests(item.get("private_test_cases"))
     if not tests:
-        return False, "no_test_cases"
+        return 0, 0, "no_test_cases"
 
     meta = item.get("metadata")
     if isinstance(meta, str):
@@ -191,25 +200,43 @@ def grade_livecodebench_item(item: Mapping[str, Any], response_text: str, *, tim
             meta = {}
     func_name = (meta or {}).get("func_name") if isinstance(meta, dict) else None
 
+    passed_cnt = 0
+    first_err = ""
     with tempfile.TemporaryDirectory(prefix="lcb_") as td:
-        sol_path = Path(td) / "solution.py"
+        td_path = Path(td)
+        sol_path = td_path / "solution.py"
         sol_path.write_text(code, encoding="utf-8")
+        driver_path = td_path / "_lcb_driver.py"
+        case_path = td_path / "_lcb_case.json"
+        driver_written = False
+
         for idx, tc in enumerate(tests):
             inp = str(tc.get("input", ""))
             exp = str(tc.get("output", "")).strip()
             ttype = str(tc.get("testtype", "stdin")).lower()
             if ttype == "functional" and func_name:
-                driver = (
-                    f"import json, solution\n"
-                    f"args = [json.loads(line) for line in {inp!r}.splitlines() if line.strip()]\n"
-                    f"fn = getattr(solution, {func_name!r}, None)\n"
-                    f"if fn is None and hasattr(solution, 'Solution'):\n"
-                    f"    fn = getattr(solution.Solution(), {func_name!r})\n"
-                    f"out = fn(*args)\n"
-                    f"expected = json.loads({exp!r})\n"
-                    f"assert out == expected, f'got {{out!r}} != {{expected!r}}'\n"
+                if not driver_written:
+                    driver_path.write_text(
+                        "import json, sys, solution\n"
+                        "case = json.loads(open(sys.argv[1], 'r', encoding='utf-8').read())\n"
+                        "args = [json.loads(line) for line in case['input'].splitlines() if line.strip()]\n"
+                        "fn_name = case['func_name']\n"
+                        "fn = getattr(solution, fn_name, None)\n"
+                        "if fn is None and hasattr(solution, 'Solution'):\n"
+                        "    fn = getattr(solution.Solution(), fn_name)\n"
+                        "if fn is None:\n"
+                        "    raise AttributeError(f'missing function {fn_name!r}')\n"
+                        "out = fn(*args)\n"
+                        "expected = json.loads(case['output'])\n"
+                        "assert out == expected, f'got {out!r} != {expected!r}'\n",
+                        encoding="utf-8",
+                    )
+                    driver_written = True
+                case_path.write_text(
+                    json.dumps({"input": inp, "output": exp, "func_name": func_name}, ensure_ascii=False),
+                    encoding="utf-8",
                 )
-                cmd = [sys.executable, "-c", driver]
+                cmd = [sys.executable, str(driver_path), str(case_path)]
                 stdin_data = None
             else:
                 cmd = [sys.executable, str(sol_path)]
@@ -217,17 +244,46 @@ def grade_livecodebench_item(item: Mapping[str, Any], response_text: str, *, tim
             try:
                 proc = subprocess.run(cmd, input=stdin_data, cwd=td, capture_output=True, text=True, timeout=timeout_s)
             except subprocess.TimeoutExpired:
-                return False, f"timeout on test {idx}"
+                err = f"timeout on test {idx}"
+                if not first_err:
+                    first_err = err
+                if stop_on_fail:
+                    return passed_cnt, len(tests), first_err
+                continue
             except OSError as exc:
-                return False, str(exc)
+                err = str(exc)
+                if not first_err:
+                    first_err = err
+                if stop_on_fail:
+                    return passed_cnt, len(tests), first_err
+                continue
             if proc.returncode != 0:
-                return False, f"rc={proc.returncode} on test {idx}: {(proc.stderr or proc.stdout)[-300:]}"
+                err = f"rc={proc.returncode} on test {idx}: {(proc.stderr or proc.stdout)[-300:]}"
+                if not first_err:
+                    first_err = err
+                if stop_on_fail:
+                    return passed_cnt, len(tests), first_err
+                continue
             if ttype != "functional":
                 got = "\n".join(ln.rstrip() for ln in (proc.stdout or "").strip().splitlines())
                 want = "\n".join(ln.rstrip() for ln in exp.splitlines())
                 if got != want:
-                    return False, f"mismatch on test {idx}: got={got[:120]!r} want={want[:120]!r}"
-    return True, ""
+                    err = f"mismatch on test {idx}: got={got[:120]!r} want={want[:120]!r}"
+                    if not first_err:
+                        first_err = err
+                    if stop_on_fail:
+                        return passed_cnt, len(tests), first_err
+                    continue
+            passed_cnt += 1
+    return passed_cnt, len(tests), first_err
+
+
+def grade_livecodebench_item(item: Mapping[str, Any], response_text: str, *, timeout_s: float = 6.0) -> tuple[bool, str]:
+    """Grade one LiveCodeBench v6 Python submission against all public + private test cases."""
+    passed_cnt, total_cnt, first_err = grade_livecodebench_detailed(item, response_text, timeout_s=timeout_s, stop_on_fail=True)
+    if total_cnt == 0:
+        return False, first_err or "no_test_cases"
+    return passed_cnt == total_cnt, first_err
 
 
 def call_openai_chat(
@@ -431,7 +487,7 @@ def run_single_item_apex_coding(
     max_tok = max_tokens_override or default_max
     cands = [
         ("A_base", ARM_PRESETS["T2"], 42),
-        ("B_super", ARM_PRESETS["T2_super"], 42),
+        ("B_cd", ARM_PRESETS["T3_cd"], 42),
         ("C_div", ARM_PRESETS["C_div"], 101),
     ]
     outs = []
@@ -478,13 +534,110 @@ def run_single_item_apex_coding(
         # Anchor tie-breaking: outs[0] is A_base
         chosen_nm, chosen_r = max(outs, key=lambda x: scores[x[0]])
     else:
-        # For LiveCodeBench: use public_test_cases (visibly part of problem statement) + anchor tie-break
+        # LiveCodeBench APEX:
+        # 1. Score all candidates on full public_test_cases (count passed, zero hidden leakage).
+        # 2. If the best candidate still fails any public test, run 1 Pareto-gated CEGIS repair pass.
+        # 3. If >=2 distinct code candidates tie on public tests, break ties via self-consistency
+        #    on independently synthesized small edge-case inputs (problem statement only, no candidate diffs).
         pub_tests = _decode_lcb_tests(item.get("public_test_cases"))
         pub_item = {**item, "private_test_cases": []}
-        scores = {}
+        scores: dict[str, int] = {}
+        pub_errs: dict[str, str] = {}
+        pub_total = len(pub_tests)
         for nm, r in outs:
-            ok_pub, _ = grade_livecodebench_item(pub_item, r["text"], timeout_s=4.0) if pub_tests else (True, "")
-            scores[nm] = 1 if ok_pub else 0
+            if pub_tests:
+                pc, _, perr = grade_livecodebench_detailed(pub_item, r["text"], timeout_s=4.0, stop_on_fail=False)
+                scores[nm] = pc
+                pub_errs[nm] = perr
+            else:
+                scores[nm] = 0
+                pub_errs[nm] = ""
+
+        # Step 2: Pareto-gated CEGIS repair when best candidate misses public tests
+        best_nm, best_r = max(outs, key=lambda x: scores[x[0]])
+        if pub_total > 0 and scores[best_nm] < pub_total:
+            best_code = extract_python_code_block(strip_thinking(best_r["text"]))
+            cegis_msg = (
+                "Your previous Python solution failed a public example test.\n"
+                f"Failure details:\n{pub_errs[best_nm]}\n\n"
+                f"Problem:\n{item['question_content']}\n\n"
+                f"Previous code:\n```python\n{best_code}\n```\n\n"
+                "Fix the bug carefully and return ONLY the complete corrected Python solution inside one ```python ... ``` block."
+            )
+            rep = call_openai_chat(
+                base_url=base_url, model=model, api_key=api_key,
+                messages=[{"role": "user", "content": cegis_msg}],
+                max_tokens=min(max_tok, 12288), enable_thinking=True, arm=ARM_PRESETS["T2"], seed=77,
+            )
+            tot_tokens += rep["tokens"]
+            tot_wall += rep["wall_s"]
+            rep_pc, _, rep_err = grade_livecodebench_detailed(pub_item, rep["text"], timeout_s=4.0, stop_on_fail=False)
+            scores[f"{best_nm}_cegis"] = rep_pc
+            if rep_pc > scores[best_nm]:
+                outs.append((f"{best_nm}_cegis", rep))
+                pub_errs[f"{best_nm}_cegis"] = rep_err
+
+        # Step 3: Differential edge-case voting when >=2 distinct solutions tie at top public score
+        top_pub = max(scores[nm] for nm, _ in outs)
+        tied = [(nm, r) for nm, r in outs if scores[nm] == top_pub]
+        distinct_codes = {extract_python_code_block(strip_thinking(r["text"])).strip() for _, r in tied}
+        if len(tied) >= 2 and len(distinct_codes) >= 2:
+            # Prefer majority agreement among tied candidates on synthesized edge inputs (stdin problems)
+            sample_ttype = str((pub_tests[0].get("testtype", "stdin") if pub_tests else "stdin")).lower()
+            if sample_ttype == "stdin":
+                edge_prompt = (
+                    "Generate 6 small, valid edge-case stdin inputs for the competitive programming problem below "
+                    "(minimum bounds, equal elements, all-zeros/negatives, tricky corner cases). "
+                    "Return ONLY a JSON list of raw stdin strings (e.g. [\"1\\n0\\n\", ...]).\n\n"
+                    f"{item['question_content'][:3500]}"
+                )
+                egen = call_openai_chat(
+                    base_url=base_url, model=model, api_key=api_key,
+                    messages=[{"role": "user", "content": edge_prompt}],
+                    max_tokens=1024, enable_thinking=False, arm=ARM_PRESETS["T2"], seed=42,
+                )
+                tot_tokens += egen["tokens"]
+                tot_wall += egen["wall_s"]
+                edge_inputs: list[str] = []
+                try:
+                    raw_e = egen["text"]
+                    m_e = re.search(r"\[.*\]", raw_e, flags=re.DOTALL)
+                    if m_e:
+                        parsed_e = json.loads(m_e.group(0))
+                        if isinstance(parsed_e, list):
+                            edge_inputs = [str(x) for x in parsed_e[:6] if isinstance(x, str) and x.strip()]
+                except Exception:
+                    edge_inputs = []
+                if edge_inputs:
+                    # Run each tied candidate on each edge input; award 1 point per consensus match (or clean execution)
+                    outputs_by_cand: dict[str, list[str | None]] = {}
+                    for nm, r in tied:
+                        c_code = extract_python_code_block(strip_thinking(r["text"]))
+                        res_list: list[str | None] = []
+                        with tempfile.TemporaryDirectory(prefix="lcb_edge_") as td:
+                            sp = Path(td) / "sol.py"
+                            sp.write_text(c_code, encoding="utf-8")
+                            for einp in edge_inputs:
+                                try:
+                                    pr = subprocess.run(
+                                        [sys.executable, str(sp)], input=einp, cwd=td,
+                                        capture_output=True, text=True, timeout=2.5,
+                                    )
+                                    res_list.append(pr.stdout.strip() if pr.returncode == 0 else None)
+                                except Exception:
+                                    res_list.append(None)
+                        outputs_by_cand[nm] = res_list
+                    for k_i in range(len(edge_inputs)):
+                        vals = [outputs_by_cand[nm][k_i] for nm, _ in tied if outputs_by_cand[nm][k_i] is not None]
+                        if not vals:
+                            continue
+                        # Consensus output (most frequent non-crashing output)
+                        best_val = max(set(vals), key=vals.count)
+                        if vals.count(best_val) >= 2:
+                            for nm, _ in tied:
+                                if outputs_by_cand[nm][k_i] == best_val:
+                                    scores[nm] += 1
+
         chosen_nm, chosen_r = max(outs, key=lambda x: scores[x[0]])
 
     passed, err = grade_suite_item(suite, item, chosen_r["text"])
@@ -499,6 +652,7 @@ def run_single_item_apex_coding(
         "tokens": tot_tokens,
         "finish": chosen_r["finish"],
         "wall_s": round(tot_wall, 3),
+        "code": extract_python_code_block(strip_thinking(chosen_r["text"])),
         "text": chosen_r["text"][:4000],
     }
 
@@ -563,6 +717,7 @@ def run_suite_arm(
             "prompt_tokens": r["prompt_tokens"],
             "finish": r["finish"],
             "wall_s": r["wall_s"],
+            "code": extract_python_code_block(strip_thinking(r["text"])) if suite in ("humaneval_direct", "humaneval_think", "livecodebench") else "",
             "text": r["text"][:4000],
         }
 

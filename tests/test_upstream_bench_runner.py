@@ -61,3 +61,24 @@ def test_checkpoint_resume_skips_corrupted_lines_and_preserves_done(tmp_path: Pa
     done = load_completed_indices(p)
     assert set(done.keys()) == {0, 3}
     assert done[0]["passed"] is True and done[3]["passed"] is False
+
+
+def test_grade_livecodebench_large_functional_input_avoids_e2big():
+    import json
+    from fn_adapter.upstream_bench_runner import grade_livecodebench_item
+
+    # >300 KB JSON array input (would fail with Errno 7 E2BIG under `python -c` argv passing)
+    big_arr = [1] * 80_000
+    inp_str = json.dumps(big_arr)
+    assert len(inp_str) > 200_000
+    item = {
+        "metadata": json.dumps({"func_name": "total"}),
+        "public_test_cases": json.dumps([
+            {"input": inp_str, "output": str(len(big_arr)), "testtype": "functional"},
+        ]),
+        "private_test_cases": [],
+    }
+    resp = "```python\nclass Solution:\n    def total(self, nums):\n        return sum(nums)\n```"
+    ok, err = grade_livecodebench_item(item, resp, timeout_s=10.0)
+    assert ok is True, f"unexpected error: {err}"
+
