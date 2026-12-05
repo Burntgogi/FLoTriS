@@ -78,6 +78,7 @@ FLoTriS의 3단 변속 구조와 자체 설계 `FLoTriS-APEX`의 실측 동작�
 | 형식 | 내용 | 열기 |
 | --- | --- | --- |
 | **핵심 정리** | 문제 정의, 3단 변속 & FLoTriS-APEX 설계, 실측 수치와 한계 | [outputs/article.txt](outputs/article.txt) |
+| **벤치마크 요약 (표·1장)** | 전체 실측 성능 향상 비교표, 4가지 설계 법칙, 1장 인포그래픽 | [outputs/benchmark-plain.md](outputs/benchmark-plain.md) · [1장 이미지](assets/benchmark-summary.png) |
 | **아키텍처 도해** | 1단 고속 · 2단 위임 변속 · 3단 FLoTriS-APEX 반례·CEGIS 흐름도 | [outputs/diagram.svg](outputs/diagram.svg) · [Mermaid](outputs/diagram.mmd) |
 | **인터랙티브 웹** | 3단 변속 시뮬레이터, FLoTriS-APEX 4사례 단계 체험, 실측 차트 | [outputs/index.html](outputs/index.html) |
 | **60초 설명 영상** | 6개 장면 한국어 자막 작동 설명 (1280×720 · 24fps) | [WebM (VP9)](outputs/qwen38-fn-apex.webm) · [MP4](outputs/qwen38-fn-apex.mp4) · [SRT](outputs/qwen38-fn-apex.srt) |
@@ -144,6 +145,12 @@ flotris-proxy \
 ---
 
 ## 실측 검증 결과
+
+<p align="center">
+  <a href="outputs/benchmark-plain.md"><img src="assets/benchmark-summary.png" alt="FLoTriS 실측 벤치마크 1장 요약 — 멀티파일 4.0×, Git PR 5/5, AIME 2025 96.7%, HumanEval+ Think 95.1%" width="100%"></a>
+</p>
+
+> 상세 비교표와 4가지 실측 설계 법칙은 [outputs/benchmark-plain.md](outputs/benchmark-plain.md)에서 한눈에 확인할 수 있습니다.
 
 ### 1. 클린 단일 실행 멀티파일 16과제 (`IQ3_S`, 외부 독립 `pytest`, 히든 누수 `0%`)
 
