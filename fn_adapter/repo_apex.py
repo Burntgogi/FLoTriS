@@ -411,6 +411,44 @@ def cegis_repair_repo_via_http(
     return {**current_edits, **repaired}
 
 
+_UNANIMOUS_BROKEN_TEST_MARKERS: tuple[str, ...] = (
+    "ImportError",
+    "ModuleNotFoundError",
+    "SyntaxError",
+    "IndentationError",
+    "TabError",
+    "NameError",
+    "AttributeError",
+    "TypeError",
+    "TimeoutExpired",
+    "OSError",
+    "PermissionError",
+    "FileNotFoundError",
+    "ERROR collecting",
+)
+
+_UNANIMOUS_SPEC_ASSERT_MARKERS: tuple[str, ...] = (
+    "AssertionError",
+    "DID NOT RAISE",
+    "Failed:",
+    "E       assert ",
+    "E   assert ",
+)
+
+
+def is_clean_spec_assertion_failure(outcome: TestOutcome) -> bool:
+    """Return True only when a failing test failed via a clean spec assertion/raises check,
+    excluding broken imports, syntax errors, missing attributes, wrong signatures, or timeouts."""
+    if outcome.passed:
+        return False
+    tb = outcome.traceback_excerpt or ""
+    if not tb.strip():
+        return False
+    if any(marker in tb for marker in _UNANIMOUS_BROKEN_TEST_MARKERS):
+        return False
+    return any(marker in tb for marker in _UNANIMOUS_SPEC_ASSERT_MARKERS)
+
+
 def verify_repo_candidates(
     repo_dir: Path | str,
     issue: str,
@@ -424,6 +462,7 @@ def verify_repo_candidates(
     generated_test_source: str | None = None,
     enable_differential: bool = True,
     enable_cegis: bool = True,
+    enable_unanimous_cegis: bool = True,
     max_workers: int = 4,
     test_timeout_s: float = 60.0,
     spec_gen_fn: Callable[[Mapping[str, Any]], str] | None = None,
@@ -547,6 +586,8 @@ def verify_repo_candidates(
         outcomes_by_name[c.name] = outs
         pass_sets[c.name] = {o.name for o in outs if o.passed}
 
+    unanimous_names: set[str] = set()
+    cegis_mode = "disagreement_repair"
     if len(unique_elig) == 1:
         best_i, best_c, best_edits = unique_elig[0]
         valid_names = set(pass_sets[best_c.name])
@@ -555,6 +596,7 @@ def verify_repo_candidates(
         failing_for_cegis = [o for o in outcomes_by_name[best_c.name] if not o.passed]
         cegis_eval_tests = tests
         cegis_base_pass = pass_sets[best_c.name]
+        cegis_mode = "single_candidate"
     else:
         valid_names = {nm for nm, _ in tests if any(nm in pass_sets[c.name] for _, c, _ in unique_elig)}
         scores = {c.name: len(pass_sets[c.name] & valid_names) for _, c, _ in unique_elig}
@@ -593,12 +635,31 @@ def verify_repo_candidates(
         cegis_eval_tests = [(nm, src) for nm, src in tests if nm in valid_names]
         cegis_base_pass = pass_sets[best_c.name] & valid_names
 
+        # Unanimous-Failure Pareto Rescue: when every candidate fails the same clean spec
+        # assertion(s) (e.g., all patches missed a documented edge-case error contract),
+        # hand ONLY clean assertion/raises failures (never Import/Syntax/Name/Type errors)
+        # to CEGIS while keeping the Strict Pareto Gate (public_ok + 0 regressions + strict gain).
+        if enable_unanimous_cegis and not failing_for_cegis:
+            unanimous_fails = [
+                o
+                for o in outcomes_by_name[best_c.name]
+                if (o.name not in valid_names) and is_clean_spec_assertion_failure(o)
+            ]
+            if unanimous_fails:
+                unanimous_names = {o.name for o in unanimous_fails}
+                failing_for_cegis = unanimous_fails
+                cegis_eval_tests = [(nm, src) for nm, src in tests if (nm in valid_names) or (nm in unanimous_names)]
+                cegis_mode = "unanimous_rescue"
+
     chosen_name = best_c.name
     chosen_edits = dict(best_edits)
 
     # 3. Closed-Loop Pareto-Gated CEGIS Surgical Repair
     if enable_cegis and failing_for_cegis:
         cegis_meta["attempted"] = True
+        cegis_meta["mode"] = cegis_mode
+        if unanimous_names:
+            cegis_meta["unanimous_candidates"] = len(unanimous_names)
         r_fn = cegis_fn or (
             lambda cur, fails: cegis_repair_repo_via_http(
                 root, issue, cur, fails, base_url=base_url, model=model, api_key=api_key
@@ -623,6 +684,8 @@ def verify_repo_candidates(
                 "repaired_public_ok": pub_ok,
             })
             if acc:
+                if unanimous_names:
+                    valid_names |= (rep_pass & unanimous_names)
                 chosen_name = f"{chosen_name}_cegis"
                 chosen_edits = rep_eff
                 scores[chosen_name] = len(rep_pass)
@@ -672,6 +735,7 @@ def main() -> None:
     ap.add_argument("--base-url", default="http://127.0.0.1:18081")
     ap.add_argument("--model", default="qwen3.8-flash-next-iq3_s-dual")
     ap.add_argument("--no-cegis", action="store_true")
+    ap.add_argument("--no-unanimous-cegis", action="store_true")
     ap.add_argument("--no-differential", action="store_true")
     ap.add_argument("--apply", action="store_true", help="Write winning edits back into --repo")
     ap.add_argument("--out", type=Path, default=None)
@@ -703,6 +767,7 @@ def main() -> None:
         api_key=os.environ.get("STRATA_API_KEY", ""),
         enable_differential=not args.no_differential,
         enable_cegis=not args.no_cegis,
+        enable_unanimous_cegis=not args.no_unanimous_cegis,
     )
     applied: list[str] = []
     if args.apply and res.chosen_public_ok and res.chosen_edits:

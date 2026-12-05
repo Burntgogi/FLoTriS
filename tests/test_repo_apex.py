@@ -255,3 +255,137 @@ def test_repo_apex_payload_omits_nonstandard_strata_fields(tmp_path: Path, monke
     assert "experimental_speed_projection" not in seen_bodies[0]
     assert seen_bodies[0]["loop_passes"] == 2
 
+
+def test_unanimous_spec_assertion_triggers_pareto_cegis_rescue(tmp_path: Path):
+    repo = _make_sample_git_repo(tmp_path)
+    orig = (repo / "src/mathops.py").read_text(encoding="utf-8")
+    # Both candidates pass public tests and pass test_mid, but BOTH miss lo > hi ValueError
+    cand_a = RepoCandidate(
+        "cand_a",
+        edits={"src/mathops.py": "def clamp(x, lo, hi):\n    return max(lo, min(hi, x))\n"},
+    )
+    cand_b = RepoCandidate(
+        "cand_b",
+        edits={"src/mathops.py": "def clamp(x, lo, hi):\n    return lo if x < lo else (hi if x > hi else x)\n"},
+    )
+    gen_tests = (
+        "import pytest\nfrom mathops import clamp\n"
+        "def test_mid():\n    assert clamp(3, 0, 5) == 3\n"
+        "def test_invalid_bounds():\n    with pytest.raises(ValueError):\n        clamp(1, 5, 2)\n"
+    )
+    cegis_seen_names: list[str] = []
+
+    def _repair(cur, fails):
+        cegis_seen_names.extend(o.name for o in fails)
+        return {
+            "src/mathops.py": (
+                "def clamp(x, lo, hi):\n"
+                "    if lo > hi:\n"
+                "        raise ValueError('lo > hi')\n"
+                "    return max(lo, min(hi, x))\n"
+            )
+        }
+
+    res = verify_repo_candidates(
+        repo,
+        "clamp(x, lo, hi) must raise ValueError if lo > hi.",
+        [cand_a, cand_b],
+        test_cmd=[sys.executable, "-m", "pytest", "-q"],
+        generated_test_source=gen_tests,
+        enable_differential=False,
+        enable_cegis=True,
+        enable_unanimous_cegis=True,
+        cegis_fn=_repair,
+    )
+    assert res.cegis["attempted"] is True
+    assert res.cegis["mode"] == "unanimous_rescue"
+    assert res.cegis["accepted"] is True
+    assert cegis_seen_names == ["spec__test_invalid_bounds"]
+    assert res.chosen_name.endswith("_cegis")
+    assert res.valid_tests == 2
+    assert "raise ValueError" in res.chosen_edits["src/mathops.py"]
+    assert (repo / "src/mathops.py").read_text(encoding="utf-8") == orig
+
+
+def test_unanimous_broken_test_does_not_trigger_cegis(tmp_path: Path):
+    repo = _make_sample_git_repo(tmp_path)
+    cand_a = RepoCandidate(
+        "cand_a",
+        edits={"src/mathops.py": "def clamp(x, lo, hi):\n    return max(lo, min(hi, x))\n"},
+    )
+    cand_b = RepoCandidate(
+        "cand_b",
+        edits={"src/mathops.py": "def clamp(x, lo, hi):\n    return lo if x < lo else (hi if x > hi else x)\n"},
+    )
+    gen_tests = (
+        "from mathops import clamp\n"
+        "def test_ok():\n    assert clamp(3, 0, 5) == 3\n"
+        "def test_hallucinated_import():\n    from nonexistent_pkg import magic\n    assert magic() == 1\n"
+        "def test_wrong_sig():\n    assert clamp(1, 2, 3, 4) == 2\n"
+    )
+    called = {"n": 0}
+
+    def _should_not_run(cur, fails):
+        called["n"] += 1
+        return None
+
+    res = verify_repo_candidates(
+        repo,
+        "clamp(x, lo, hi)",
+        [cand_a, cand_b],
+        test_cmd=[sys.executable, "-m", "pytest", "-q"],
+        generated_test_source=gen_tests,
+        enable_differential=False,
+        enable_cegis=True,
+        enable_unanimous_cegis=True,
+        cegis_fn=_should_not_run,
+    )
+    assert called["n"] == 0
+    assert res.cegis["attempted"] is False
+    assert res.valid_tests == 1
+
+
+def test_unanimous_cegis_rejects_regression(tmp_path: Path):
+    repo = _make_sample_git_repo(tmp_path)
+    cand_a = RepoCandidate(
+        "cand_a",
+        edits={"src/mathops.py": "def clamp(x, lo, hi):\n    return max(lo, min(hi, x))\n"},
+    )
+    cand_b = RepoCandidate(
+        "cand_b",
+        edits={"src/mathops.py": "def clamp(x, lo, hi):\n    return lo if x < lo else (hi if x > hi else x)\n"},
+    )
+    gen_tests = (
+        "import pytest\nfrom mathops import clamp\n"
+        "def test_mid():\n    assert clamp(3, 0, 5) == 3\n"
+        "def test_invalid_bounds():\n    with pytest.raises(ValueError):\n        clamp(1, 5, 2)\n"
+    )
+
+    # Bad repair raises ValueError for lo>hi but breaks clamp(3, 0, 5) -> returns 99
+    def _bad_repair(cur, fails):
+        return {
+            "src/mathops.py": (
+                "def clamp(x, lo, hi):\n"
+                "    if lo > hi:\n"
+                "        raise ValueError('lo > hi')\n"
+                "    return 99 if x == 3 else max(lo, min(hi, x))\n"
+            )
+        }
+
+    res = verify_repo_candidates(
+        repo,
+        "clamp(x, lo, hi) must raise ValueError if lo > hi.",
+        [cand_a, cand_b],
+        test_cmd=[sys.executable, "-m", "pytest", "-q"],
+        generated_test_source=gen_tests,
+        enable_differential=False,
+        enable_cegis=True,
+        enable_unanimous_cegis=True,
+        cegis_fn=_bad_repair,
+    )
+    assert res.cegis["attempted"] is True
+    assert res.cegis["mode"] == "unanimous_rescue"
+    assert res.cegis["accepted"] is False
+    assert res.chosen_name == "cand_a"
+
+

@@ -460,6 +460,7 @@ def make_handler(state: ProxyState):
                     generated_test_source=payload.get("generated_test_source"),
                     enable_differential=bool(payload.get("enable_differential", True)),
                     enable_cegis=bool(payload.get("enable_cegis", True)),
+                    enable_unanimous_cegis=bool(payload.get("enable_unanimous_cegis", True)),
                 )
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
