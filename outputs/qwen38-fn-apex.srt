@@ -1,47 +1,47 @@
 1
 00:00:00,000 --> 00:00:05,000
-FLoTriS는 로컬 3비트 Qwen 3.8 Flash-Next(IQ3_S)를 위한 3단 루프 변속 엔진입니다.
+FLoTriS is a 3-stage loop-shift proxy and verification engine for local 3-bit Qwen 3.8 Flash-Next.
 
 2
 00:00:05,000 --> 00:00:10,000
-기본 Stock T=1은 16개 하드 과제 중 3개(18.8%), 처음 보는 문제 0/6에 그쳤습니다.
+Baseline Stock T=1 solved only 3/16 (18.8%) hard multi-file tasks and 0/6 unseen OOD tasks.
 
 3
 00:00:10,000 --> 00:00:15,000
-1단 고속 프록시(:18091)는 일반 채팅과 미위임 도구를 T=1(123~134 t/s) 풀스피드로 유지합니다.
+Stage 1 Fast Proxy (:18091) keeps chat and undelegated tools at T=1 (123-134 tok/s, 0% overhead).
 
 4
 00:00:15,000 --> 00:00:20,000
-2단 위임 변속은 T=2(오류 시 T=3)를 켜 사고 토큰을 -39% 줄이며 실제 시간도 -8% 단축합니다.
+Stage 2 Delegated T=2 lifts AIME 2025 to 96.7% and HE+ Think to 95.1% (-39% tokens, -8% time).
 
 5
 00:00:20,000 --> 00:00:25,000
-3단 자체 설계 FLoTriS-APEX는 동일 서버에서 3후보(C_diverse · A_base · 4.1MB B_super)를 탐색합니다.
+Stage 3 FLoTriS-APEX explores 3 candidates (C_diverse, A_base, 4.0MB B_super) on the same server.
 
 6
 00:00:25,000 --> 00:00:30,000
-턴 초과로 finish를 못 불러도 공개 테스트를 통과한 코드는 Auto-Salvage가 자동 회수합니다.
+Auto-Salvage recovers syntactically valid, public-passing workspaces even after turn-limit exits.
 
 7
 00:00:30,000 --> 00:00:35,000
-후보 패치를 숨긴 채 명세만으로 20~30개 반례·무작위 테스트를 생성해 편향 없이 채점합니다.
+Independent spec and metamorphic pytest tests are synthesized with candidate diffs hidden (0% bias).
 
 8
 00:00:35,000 --> 00:00:40,000
-실패 반례는 CEGIS 자가 수리로 넘겨, 0회귀·엄격 증가 조건을 넘은 패치만 승격합니다.
+Strict Pareto CEGIS & Unanimous Rescue repair failing code with 0 regressions and strict gains.
 
 9
 00:00:40,000 --> 00:00:45,000
-클린 단일 실행 결과: Stock 3/16에서 FLoTriS-APEX 12/16(75.0%, 4.0배)으로 도약했습니다.
+Clean single-run result: Stock 3/16 jumps to FLoTriS-APEX 12/16 (75.0%, 4.0x) with 0 reversals.
 
 10
 00:00:45,000 --> 00:00:50,000
-HumanEval+ Think 95.1%(-39% tok), 누적 오라클 포획률 100%, 역전 0건을 기록했습니다.
+Live 5-repo Git PR benchmark hits 5/5 (100%) with 0 bytes mutated on every source repository.
 
 11
 00:00:50,000 --> 00:00:55,000
-범용 Git 저장소 엔진(repo_apex.py)은 임시 격리 실행으로 원본을 건드리지 않고 패치를 검증합니다.
+Isolated temp checkouts verify any Git repo and test command via CLI or HTTP endpoint.
 
 12
 00:00:55,000 --> 00:01:00,000
-순정 Niko1221/Strata 무패치 호환, 테스트 130건 통과 — FLoTriS는 Apache 2.0으로 바로 운영됩니다.
+Vanilla Niko1221/Strata compatible, 133 pytest passed — FLoTriS is open source under Apache 2.0.

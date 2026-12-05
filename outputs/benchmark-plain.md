@@ -1,62 +1,62 @@
-# FLoTriS 실측 벤치마크 핵심 정리
+# FLoTriS Empirical Benchmark Summary
 
-> **대상 모델 · 환경**: `Qwen3.8-Flash-Next (IQ3_S, 3비트)` · 로컬 `2× RTX 3090 (48 GB)` · `:18091` 프록시 경로 · 총 실측 **1,100+회** (히든 테스트 누수 `0%`, 원본 저장소 무수정)
-
----
-
-## 1. 한 줄 결론
-
-**FLoTriS**는 단일 설정을 모든 요청에 강제하지 않고 **작업 유형에 따라 1단(`T=1`) · 2단(순정 `T=2/3`) · 3단(`FLoTriS-APEX`)으로 라우팅**한다. 실제 FLoTriS 작동 경로 기준,
-- **멀티파일 고난도 코딩 (3단 `FLoTriS-APEX`)**: `18.8% → 75.0%` (**`+56.2 pp`, `4.0×`**), 미학습 유형 `unseen6` **`0.0% → 66.7%`**
-- **실전 Git PR 격리 검증 (3단 `FLoTriS-APEX`)**: **`5/5 (100.0%)`** (클린 후보 `4/4` 오라클 포획 + 전원 버그 저장소 Unanimous CEGIS 치유 `1/1`, 원본 무수정)
-- **공식 `AIME 2025` (2단 순정 `T=2`)**: `93.33% → 96.67%` (**`+3.33 pp`, `29/30`**), 사고 토큰 **`-14.1%`**, Length Cap `0`
-- **공식 `HumanEval+ Think` (2단 순정 `T=2`)**: `93.90% → 95.12%` (**`+1.22 pp`, `156/164`**), 사고 토큰 **`-39.2%`**, 총 시간 **`-8.3%` 단축**
-- **공식 `HumanEval+ Direct` (1단 고속 `T=1`)**: `133.8 tok/s` 풀스피드 유지(강제 루프 시 발생하는 `-1.83 pp` · `+33%` 지연 원천 차단)
+> **Target Model & Environment**: `Qwen3.8-Flash-Next (IQ3_S, 3-bit)` · Local `2× RTX 3090 (48 GB)` · `:18091` proxy path · **1,100+ local evaluation runs** (`0%` hidden-test leakage, `0` bytes mutated on source repositories)
 
 ---
 
-## 2. FLoTriS 실제 작동 경로별 성능 향상표
+## 1. Bottom Line
 
-> 아래 표는 각 벤치마크가 **실제 FLoTriS 라우팅 정책대로 실행되었을 때**의 기준선(`Stock T=1`) 대비 실측 성적이다.
+**FLoTriS** avoids forcing a single inference regime across all workloads. Instead, it routes requests across **Stage 1 (`T=1`) · Stage 2 (vanilla `T=2/3`) · Stage 3 (`FLoTriS-APEX`)**. Under FLoTriS's active production routing:
+- **Multi-File Hard Coding (Stage 3 `FLoTriS-APEX`)**: `18.8% → 75.0%` (**`+56.2 pp`, `4.0×`**); unseen OOD suite `unseen6` **`0.0% → 66.7%`**
+- **Live Git PR Isolated Verification (Stage 3 `FLoTriS-APEX`)**: **`5/5 (100.0%)`** (`4/4` oracle capture + `1/1` Unanimous-Failure CEGIS rescue on an all-buggy repo; `0` bytes mutated)
+- **Official `AIME 2025` (Stage 2 vanilla `T=2`)**: `93.33% → 96.67%` (**`+3.33 pp`, `29/30`**), thinking tokens **`-14.1%`**, `0` length caps
+- **Official `HumanEval+ Think` (Stage 2 vanilla `T=2`)**: `93.90% → 95.12%` (**`+1.22 pp`, `156/164`**), thinking tokens **`-39.2%`**, total wall-time **`-8.3%` faster**
+- **Official `HumanEval+ Direct` (Stage 1 fast `T=1`)**: maintains `133.8 tok/s` full throughput (avoids the `-1.83 pp` drop and `+33%` latency tax caused by forcing `T=2` on non-thinking code)
 
-| 벤치마크 (`n`) | 기준선 (`Stock T=1`) | FLoTriS 적용 경로 | FLoTriS 실측 결과 | 기준선 대비 변화 | 효율 · 안전 지표 |
+---
+
+## 2. FLoTriS Production Routing Performance Summary
+
+> Measured on each benchmark's **actual FLoTriS production route** compared against the unmodified `Stock T=1` baseline.
+
+| Benchmark (`n`) | Baseline (`Stock T=1`) | FLoTriS Active Stage | FLoTriS Result | Change vs. Baseline | Efficiency & Safety |
 | --- | ---: | --- | ---: | --- | --- |
-| **멀티파일 하드 코딩** (`16`) | `3/16` (`18.8%`) | **3단 `FLoTriS-APEX`** | **`12/16` (`75.0%`)** | **`+56.2 pp` (`4.0×`)** | 오라클 `12/12 (100%)`, 역전 `0` |
-| ↳ `hard10` (`10`) | `3/10` (`30.0%`) | **3단 `FLoTriS-APEX`** | **`8/10` (`80.0%`)** | **`+50.0 pp` (`2.67×`)** | CEGIS 자가 치유 2과제 실증 |
-| ↳ `unseen6` OOD (`6`) | `0/6` (`0.0%`) | **3단 `FLoTriS-APEX`** | **`4/6` (`66.7%`)** | **`+66.7 pp`** (`0 → 4`) | 미학습 도메인 일반화 확인 |
-| **실전 Git PR 격리 검증** (`5`) | 후보 상한 `4/5` (`80.0%`) | **3단 `FLoTriS-APEX`** | **`5/5` (`100.0%`)** | **`+20.0 pp`** (전원버그 1종 치유) | 원본 무수정 `5/5`, `20/23 → 23/23` |
-| **공식 AIME 2025** (`30 @ 24k`) | `28/30` (`93.33%`) | **2단 위임 `T=2`** *(순정 루프)* | **`29/30` (`96.67%`)** | **`+3.33 pp` (`+2/-1`)** | 사고 토큰 **`-14.1%`**, Cap `0` |
-| **공식 HumanEval+ Think** (`164`) | `154/164` (`93.90%`) | **2단 위임 `T=2`** *(순정 루프)* | **`156/164` (`95.12%`)** | **`+1.22 pp` (`+3/-1`)** | 사고 토큰 **`-39.2%`**, 벽시계 **`-8.3%`**, Cap `1→0` |
-| **공식 HumanEval+ Direct** (`164`) | `155/164` (`94.51%`) | **1단 고속 `T=1`** *(`:18091` 기본)* | `152/164` (`92.68%`)* | **속도 `133.8 tok/s` 유지** | `286.7s` (기준 `282.9s` 동등, 강제 루프 지연 회피) |
-| **기본 품질 · 회귀 가드** | `3-Probe 3/3`, `direct8 6/8` | 1단 + 전체 테스트 | **`pytest 133 passed`** | 회귀 `0%` | 경고 `0`, 원본 저장소 무수정 |
+| **Multi-File Hard Coding** (`16`) | `3/16` (`18.8%`) | **Stage 3 `FLoTriS-APEX`** | **`12/16` (`75.0%`)** | **`+56.2 pp` (`4.0×`)** | Oracle `12/12 (100%)`, `0` reversals |
+| ↳ `hard10` (`10`) | `3/10` (`30.0%`) | **Stage 3 `FLoTriS-APEX`** | **`8/10` (`80.0%`)** | **`+50.0 pp` (`2.67×`)** | CEGIS self-repair verified on 2 tasks |
+| ↳ `unseen6` OOD (`6`) | `0/6` (`0.0%`) | **Stage 3 `FLoTriS-APEX`** | **`4/6` (`66.7%`)** | **`+66.7 pp`** (`0 → 4`) | Out-of-distribution generalization |
+| **Live Git PR Verification** (`5`) | Cand. ceiling `4/5` (`80.0%`) | **Stage 3 `FLoTriS-APEX`** | **`5/5` (`100.0%`)** | **`+20.0 pp`** (all-buggy rescue) | `0` bytes mutated `5/5`, `20/23 → 23/23` |
+| **Official AIME 2025** (`30 @ 24k`) | `28/30` (`93.33%`) | **Stage 2 Vanilla `T=2`** | **`29/30` (`96.67%`)** | **`+3.33 pp` (`+2/-1`)** | Thinking tokens **`-14.1%`**, `0` caps |
+| **Official HumanEval+ Think** (`164`) | `154/164` (`93.90%`) | **Stage 2 Vanilla `T=2`** | **`156/164` (`95.12%`)** | **`+1.22 pp` (`+3/-1`)** | Tokens **`-39.2%`**, wall-time **`-8.3%`**, caps `1→0` |
+| **Official HumanEval+ Direct** (`164`) | `155/164` (`94.51%`) | **Stage 1 Fast `T=1`** (`:18091`) | `152/164` (`92.68%`)* | **Maintains `133.8 tok/s`** | `286.7s` (parity with `282.9s` baseline) |
+| **Core Quality & Guardrails** | `3-Probe 3/3`, `direct8 6/8` | Stage 1 + Test Suite | **`133 pytest passed`** | `0%` regression | `0` warnings, `0` source mutations |
 
-> \* `HumanEval+ Direct`에서 `T1` vs `:18091` 기본 3문항 차이는 재현 시험(`HumanEval/22` 5/5 바이트 완전 일치, `HumanEval/116` 프록시 없는 직결 반복에서도 `1024/379 tok` 변동)으로 `--spec 4` MTP·FP16 경계 비결정성임을 규명했다.
+> \* For `HumanEval+ Direct`, live replay confirmed the 3-item difference (`HumanEval/22` 5/5 byte-identical across direct `:18081` and `:18091`; `HumanEval/116` varying `1024 / 379 tok` even on direct `:18081` back-to-back calls) stems from `--spec 4` speculative decoding / FP16 borderline nondeterminism, not the proxy.
 
 ---
 
-## 3. 오적용 대조 실험 — 왜 단일 설정 고정이 아닌 '3단 분리'인가?
+## 3. Misapplied Ablation Controls — Why 3-Stage Separation Is Required
 
-> 아래는 실제 FLoTriS 경로가 **아니라**, 특정 설정을 도메인 구분 없이 전역 강제했을 때 발생하는 역효과를 실측한 대조군(Ablation)이다. 이 실측이 FLoTriS의 라우팅 분리 규칙을 직접 정당화한다.
+> The rows below are **NOT FLoTriS production routes**. They are deliberate ablation controls showing what degrades when a single setting is forced globally across mismatched domains.
 
-| 오적용 대조 설정 (실제 FLoTriS 경로 아님) | 대상 벤치마크 | FLoTriS 정상 경로 | 오적용 대조 결과 | 기준/정상 대비 열화 | FLoTriS의 격리 정책 |
+| Misapplied Control *(Not a FLoTriS Route)* | Benchmark | FLoTriS Active Route | Control Result | Degradation | FLoTriS Isolation Policy |
 | --- | --- | ---: | ---: | --- | --- |
-| **비사고 직접 코딩에 `T=2` 전역 강제** | `HumanEval+ Direct` (`164`) | 1단 `T=1` (`94.51%`, `282.9s`) | `152/164` (`92.68%`, `375.8s`) | **`-1.83 pp` (`+2/-5`) · `+33%` 지연** | 평문·비사고 요청은 **1단 `T=1` 고정 통과** |
-| **수학 추론에 `4.0 MB` 코딩 어댑터(`T2_super`) 전역 적용** | `AIME 2025` (`30 @ 24k`) | 2단 순정 `T=2` (`96.67%`) | `26/30` (`86.67%`) | **`-10.0 pp vs T2`** (`-6.67 pp vs T1`) | 수학·일반 추론은 **`super_scale` 완전 비활성화** (`--omit-super-scale`) |
-| **코딩에 `T2_super` 단독 사용** | `HumanEval+ Think` (`164`) / `Hard16` | 2단 `T=2` (`95.12%`) / 3단 `APEX` (`75.0%`) | `155/164` (`94.51%`) / `8/16` (`50.0%`) | 단독은 `T=2` 대비 소폭 열세 *(단, `HE+` 합집합 오라클 `157/164 = 95.73%`)* | **3단 `FLoTriS-APEX` 코딩 다양성 후보(`B_super`)로만 격리** (반례 미통과 시 자동 탈락, 역전 `0건`) |
+| **Forcing `T=2` on non-thinking code** | `HumanEval+ Direct` (`164`) | Stage 1 `T=1` (`94.51%`, `282.9s`) | `152/164` (`92.68%`, `375.8s`) | **`-1.83 pp` (`+2/-5`) · `+33%` slower** | Keep chat & non-thinking on **Stage 1 `T=1`** |
+| **Applying `4.0 MB` coding adapter (`T2_super`) globally to Math** | `AIME 2025` (`30 @ 24k`) | Stage 2 vanilla `T=2` (`96.67%`) | `26/30` (`86.67%`) | **`-10.0 pp vs T2`** (`-6.67 pp vs T1`) | Keep `super_scale` disabled on math/general (`--omit-super-scale`) |
+| **Running `T2_super` standalone on coding** | `HumanEval+ Think` (`164`) / `Hard16` | Stage 2 `T=2` (`95.12%`) / Stage 3 `APEX` (`75.0%`) | `155/164` (`94.51%`) / `8/16` (`50.0%`) | Slightly behind vanilla `T=2` alone *(yet union oracle `T2∪Super` hits `157/164 = 95.73%`)* | Isolate strictly as **Stage 3 `FLoTriS-APEX` diversity candidate `B_super`** (auto-rejected if counterexamples fail; `0` reversals) |
 
 ---
 
-## 4. 실측이 증명한 4가지 설계 법칙
+## 4. Four Empirical Design Laws
 
-1. **비사고 직접 코딩은 1단 `T=1`이 최선**: `T=2` 강제 시 `-1.83 pp`, `+33%` 지연. 일상·단발 질의는 무조건 1단 고속(`123~134 tok/s`)으로 통과시킨다.
-2. **사고 추론(코딩·수학 공통)은 2단 순정 `T=2`가 일관되게 우위**: `HumanEval+ Think` (`93.90% → 95.12%`, 토큰 `-39.2%`, 벽시계 `-8.3%`), `AIME 2025` (`93.33% → 96.67%`, 토큰 `-14.1%`, Cap `0`).
-3. **초경량 `4.0 MB` 코딩 어댑터(`T2_super`)는 단독·전역 적용 금지, 3단 코딩 다양성 후보 전용**: 코딩에서는 `T=2`와 상보적 해법(`HumanEval/124` 보완, 오라클 `157/164`)을 만들지만, 수학(`AIME 2025`)에서는 `-10.0 pp vs T2`로 명확한 도메인 간섭을 일으킨다. 따라서 `FLoTriS-APEX` 코딩 검증 내부의 후보 `B_super`로만 제한하고 반례 테스트로 걸러낸다.
-4. **멀티파일·Git PR 급 고난도 코딩은 3단 `FLoTriS-APEX`가 병목을 돌파**: 단일 후보(`50.0~56.3%`) 한계를 3후보 + 독립 반례 + Differential Tie-Breaker + Strict Pareto CEGIS(만장일치 실패 구제 포함)로 돌파해 `Hard16 75.0% (4.0×)`, 실전 Git PR `5/5 (100%)` 달성(누적 오라클 포획 `100%`, 역전 `0건`).
+1. **Never force loops on non-thinking direct coding**: Forcing `T=2` on `HumanEval+ Direct` drops accuracy by `-1.83 pp` and adds `+33%` wall-time. Stage 1 `T=1` preserves full `123–134 tok/s` responsiveness.
+2. **Vanilla `T=2` improves both accuracy and efficiency on reasoning workloads**: Across both `HumanEval+ Think` (`93.90% → 95.12%`, `-39.2%` tokens, `-8.3%` total wall-time) and `AIME 2025` (`93.33% → 96.67%`, `-14.1%` tokens, `0` caps), native looping consistently outperforms `T=1` even at 3-bit `IQ3_S`.
+3. **Domain-specialized small adapters (`4.0 MB T2_super`) must stay isolated inside verification**: `T2_super` adds valuable coding complementarity (`HumanEval/124` recovery → `157/164` union oracle; distinct multi-file solutions), but causes `-10.0 pp` degradation vs. `T2` on pure math (`AIME 2025`). Using it exclusively as candidate `B_super` behind `FLoTriS-APEX`'s counterexample gate captures the upside with `0` domain regressions.
+4. **Stage 3 `FLoTriS-APEX` breaks through single-pass ceilings on complex multi-file bugs and PRs**: Combining 3 candidates, Auto-Salvage, zero-leakage independent counterexample tests, Differential Tie-Breaker, and Strict Pareto CEGIS (including Unanimous-Failure Rescue) raises `Hard16` from `18.8% → 75.0%` (`4.0×`) and solves `5/5 (100%)` realistic Git PR scenarios with `100%` oracle capture and `0` reversals.
 
 ---
 
-## 5. 확인된 한계와 남은 검증
+## 5. Known Limits & Ongoing External Track
 
-1. **3비트 모델 상한**: 멀티파일 16과제 중 `sliding_quantile_heap`과 `rational_rref_solver`는 클린 단일 실행에서 3후보 모두 히든 통과 실패(`oracle=0`).
-2. **비동기 지연 비용**: 3단 `FLoTriS-APEX` 3후보 전체 파이프라인은 단일 슬롯 기준 평균 약 5분(`315~337s`)이 소요되므로 실시간 채팅이 아닌 비동기 버그·PR 검증에 적합하다.
-3. **진행 중 외부 트랙**: `LiveCodeBench v6 (40)` 및 `GPQA-Diamond (50)` (`24k`, `T1/T2/T3_cd/APEX`)는 별도 Colab 소비자 `IQ3_S` 환경에서 진행 중이며 완료 시 본 표에 합류한다.
+1. **3-bit Model Ceiling**: On `Hard16`, `sliding_quantile_heap` and `rational_rref_solver` failed hidden tests across all 3 candidates (`oracle=0`) in the clean single run.
+2. **Async Latency Profile**: Running the full 3-candidate `FLoTriS-APEX` pipeline on a single slot averages ~5 minutes (`315–337s`), making it suitable for asynchronous bug/PR verification rather than interactive chat.
+3. **Remaining External Track**: `LiveCodeBench v6 (40)` and `GPQA-Diamond (50)` (`24k`, `T1/T2/T3_cd/APEX`) are running on an external consumer `IQ3_S` Colab environment and will be merged once complete.

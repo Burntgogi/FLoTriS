@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="55%" stop-color="#111a2e"/>
+      <stop offset="100%" stop-color="#0e2226"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#388bfd"/>
+      <stop offset="50%" stop-color="#3fb950"/>
+      <stop offset="100%" stop-color="#a371f7"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="320" rx="18" fill="url(#bgGrad)"/>
+  <rect x="0" y="0" width="1200" height="5" fill="url(#accentGrad)"/>
+
+  <!-- Subtle grid dots -->
+  <g fill="#ffffff" opacity="0.06">
+    <circle cx="920" cy="70" r="2"/><circle cx="960" cy="70" r="2"/><circle cx="1000" cy="70" r="2"/><circle cx="1040" cy="70" r="2"/><circle cx="1080" cy="70" r="2"/><circle cx="1120" cy="70" r="2"/>
+    <circle cx="920" cy="110" r="2"/><circle cx="960" cy="110" r="2"/><circle cx="1000" cy="110" r="2"/><circle cx="1040" cy="110" r="2"/><circle cx="1080" cy="110" r="2"/><circle cx="1120" cy="110" r="2"/>
+    <circle cx="920" cy="150" r="2"/><circle cx="960" cy="150" r="2"/><circle cx="1000" cy="150" r="2"/><circle cx="1040" cy="150" r="2"/><circle cx="1080" cy="150" r="2"/><circle cx="1120" cy="150" r="2"/>
+  </g>
+
+  <!-- Left Title -->
+  <text x="56" y="70" fill="#79c0ff" font-family="Consolas, monospace" font-size="13" font-weight="700" letter-spacing="1.4">FLASH-NEXT · LOOP · TRI · SHIFT · LOCAL 3-BIT IQ3_S · BY SERIO</text>
+  <text x="56" y="132" fill="#f0f6fc" font-family="'Malgun Gothic', system-ui, sans-serif" font-size="52" font-weight="800" letter-spacing="1">FLoTriS</text>
+  <text x="56" y="174" fill="#c9d1d9" font-family="'Malgun Gothic', system-ui, sans-serif" font-size="17">Qwen 3.8 Flash-Next 3단 루프 변속 프록시 &amp; 자체 설계 FLoTriS-APEX 검증(3후보·반례·CEGIS) 엔진</text>
+
+  <!-- Bottom pills -->
+  <g transform="translate(56, 214)">
+    <rect x="0" y="0" width="208" height="62" rx="10" fill="#161b22" stroke="#30363d"/>
+    <text x="14" y="23" fill="#8b949e" font-family="'Malgun Gothic', sans-serif" font-size="11">고난도 16과제 단일실행</text>
+    <text x="14" y="48" fill="#56d364" font-family="Consolas, monospace" font-size="16" font-weight="700">3/16 → 12/16 (4.0×)</text>
+
+    <rect x="220" y="0" width="208" height="62" rx="10" fill="#161b22" stroke="#30363d"/>
+    <text x="234" y="23" fill="#8b949e" font-family="'Malgun Gothic', sans-serif" font-size="11">HumanEval+ Think (164)</text>
+    <text x="234" y="48" fill="#79c0ff" font-family="Consolas, monospace" font-size="15" font-weight="700">95.1% · -39%tok · -8%s</text>
+
+    <rect x="440" y="0" width="208" height="62" rx="10" fill="#161b22" stroke="#30363d"/>
+    <text x="454" y="23" fill="#8b949e" font-family="'Malgun Gothic', sans-serif" font-size="11">누적 오라클 포획 · 역전</text>
+    <text x="454" y="48" fill="#d2a8ff" font-family="Consolas, monospace" font-size="16" font-weight="700">100% · 0 Reversals</text>
+
+    <rect x="660" y="0" width="212" height="62" rx="10" fill="#161b22" stroke="#30363d"/>
+    <text x="674" y="23" fill="#8b949e" font-family="'Malgun Gothic', sans-serif" font-size="11">격리 검증 · 자동화 테스트</text>
+    <text x="674" y="48" fill="#e3b341" font-family="Consolas, monospace" font-size="15" font-weight="700">130 Test · 0 Mutation</text>
+  </g>
+
+  <!-- Right mini tri-shift diagram -->
+  <g transform="translate(948, 175)">
+    <rect x="0" y="0" width="198" height="32" rx="7" fill="#0f291e" stroke="#3fb950" stroke-width="1.5"/>
+    <text x="99" y="20" text-anchor="middle" fill="#56d364" font-family="Consolas, monospace" font-size="12" font-weight="700">1G: Fast Proxy T=1</text>
+    <rect x="0" y="42" width="198" height="32" rx="7" fill="#2b2111" stroke="#d29922" stroke-width="1.5"/>
+    <text x="99" y="62" text-anchor="middle" fill="#e3b341" font-family="Consolas, monospace" font-size="12" font-weight="700">2G: Loop Shift T=2/3</text>
+    <rect x="0" y="84" width="198" height="32" rx="7" fill="#211535" stroke="#a371f7" stroke-width="1.5"/>
+    <text x="99" y="104" text-anchor="middle" fill="#d2a8ff" font-family="Consolas, monospace" font-size="12" font-weight="700">3G: FLoTriS-APEX</text>
+  </g>
+</svg>
