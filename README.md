@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/Hard%2016%20Clean-12%2F16%20(75.0%25%20%C2%B7%204.0%C3%97)-2ea043?style=flat-square" alt="하드 16과제 클린 단일실행: 12/16">
   <img src="https://img.shields.io/badge/HumanEval%2B%20Think-95.1%25%20(-39.2%25%20tok%20%C2%B7%20-8.3%25%20time)-1f6feb?style=flat-square" alt="HumanEval+ Think 95.1%">
   <img src="https://img.shields.io/badge/Oracle%20Capture-100%25%20(0%20Reversals)-8957e5?style=flat-square" alt="오라클 포획률 100% 역전 0건">
-  <img src="https://img.shields.io/badge/Local%20Tests-130%20Passed-2ea043?style=flat-square" alt="로컬 테스트 130 통과">
+  <img src="https://img.shields.io/badge/Local%20Tests-133%20Passed-2ea043?style=flat-square" alt="로컬 테스트 133 통과">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-d29922?style=flat-square" alt="라이선스: Apache-2.0"></a>
 </p>
 
@@ -66,7 +66,7 @@ flotris-apex \
 - **동일 서버 0ms 3후보 탐색**: 추가 VRAM이나 모델 재로딩 없이 요청 파라미터만으로 `A_base (T=2, temp=0.0)`, `B_super (선택 4.1 MB 어댑터)`, `C_diverse (T=2, temp=0.65)` 후보를 탐색합니다.
 - **Auto-Salvage (턴 초과 구제)**: 에이전트가 턴 한도에 걸려 `finish()`를 호출하지 못해도, 궤적에서 복원한 코드가 문법 유효 + 공개 테스트 통과 상태면 자동 회수합니다.
 - **확증 편향 0% 독립 반례 검증**: 반례·메타모픽 테스트 생성기에는 후보 패치를 절대 노출하지 않고 이슈/명세와 기존 테스트만 제공합니다. 전원 실패 환각 테스트는 CodeT 필터로 자동 폐기하고, 상위 후보 동점 시 `unified diff`만 겨냥한 Differential 테스트로 분별합니다.
-- **Strict Pareto CEGIS 자가 수리**: 유효 반례에 실패한 코드를 1회 외과적 수정하되, **공개 테스트 통과 + 기존 통과 테스트 0건 회귀 + 통과 수 엄격 증가** 3조건을 모두 만족할 때만 승격합니다.
+- **Strict Pareto CEGIS 자가 수리 (+ 만장일치 실패 구제)**: 유효 반례에 실패한 코드를 1회 외과적 수정하되, **공개 테스트 통과 + 기존 통과 테스트 0건 회귀 + 통과 수 엄격 증가** 3조건을 모두 만족할 때만 승격합니다. 모든 후보가 동일한 명세 조건을 빠뜨린 경우에도 깨진 테스트(`ImportError`/`SyntaxError`/`TypeError` 등)를 제외한 순수 assertion 실패만 Strict Pareto Gate로 구제 시도합니다.
 - **원본 저장소 격리 보호**: 범용 Git 저장소 검증은 `.git`·캐시를 제외한 임시 체크아웃에서 실행하며, `--apply`를 명시하지 않는 한 원본 파일을 수정하지 않습니다.
 
 ---
@@ -157,12 +157,12 @@ flotris-proxy \
 
 - **누적 선택 정확도**: 총 36회 과제 평가에서 **누적 오라클 포획 `26/26 (100.0%)`**, `A_base` 대비 **역전 `0건`** (보완 합산 최대 `14/16 = 87.5%`, `unseen6 6/6`).
 - **CEGIS 자가 치유 실증**: `dijkstra_k_shortest` (2회 독립 재현) 및 `cron_dst_planner`에서 실패 후보를 통과 패치로 수정.
-- **가드레일 & 라이브 검증**: 범용 Git 저장소 API(`POST /fn-proxy/apex-repo-verify`) 라이브 실증 `21/21 (20.61s, 원본 무수정)`, 일반 한국어·수학·비전 `3-Probe 3/3`, 비사고 직접 코딩 `direct8 6/8` (회귀 `0%`), 로컬 `pytest 130 passed`.
+- **가드레일 & 라이브 검증**: 5종 실전 Git PR `FLoTriS-APEX` 라이브 검증(전 후보 공개 테스트 통과·히든 비노출)에서 클린 후보 존재 4개 저장소 **`4/4 (100%)` 오라클 포획**·원본 무수정 `5/5` 확인(전원 버그 사례에서 도출한 Unanimous-Failure CEGIS 구제 로직 반영), 일반 한국어·수학·비전 `3-Probe 3/3`, 비사고 직접 코딩 `direct8 6/8` (회귀 `0%`), 로컬 `pytest 133 passed`.
 - **확인된 한계**: `sliding_quantile_heap`과 `rational_rref_solver`는 클린 단일 실행에서 3후보 모두 히든 실패(`oracle=0`)로 현 3비트 `IQ3_S` 모델의 실측 상한선입니다. 또한 `FLoTriS-APEX` 전체 3후보 실행은 단일 슬롯 기준 평균 5분(315~337초)이 소요되어 비동기 버그·PR 검증에 적합합니다.
 
 ### 2. 공식 5종 벤치마크 검증 현황 (`IQ3_S`, 상세 규약: [docs/UPSTREAM_BENCHMARK_PLAN.md](docs/UPSTREAM_BENCHMARK_PLAN.md))
 
-#### Phase 1 완료 — `HumanEval+ Direct / Think` (로컬 `2× RTX 3090`, `:18091`, 총 820회)
+#### Phase 1 완료 — `HumanEval+ Direct / Think` 3-Way 페어드 대조 (로컬 `2× RTX 3090`, `:18091`, 총 984회)
 
 | 스위트 (`n=164`) | Arm | 통과 (`pass@1`) | 쌍별 변화 (`vs T1`) | 평균 토큰 | 디코드 속도 | 총 벽시계 시간 | Length Cap |
 | --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
@@ -171,8 +171,11 @@ flotris-proxy \
 | **HumanEval+ Direct** | `T2` (강제 루프) | `152/164 (92.68%)` | `+2/-5` (`-1.83 pp`) | `214.6` (`-5.2%`) | `93.7 tok/s` | `375.8s` (6.3분, `+33%`) | `0` |
 | **HumanEval+ Think** | `T1` | `154/164 (93.90%)` | 기준 | `1,254.8` | `123.5 tok/s` | `1,666.2s` (27.8분) | `1` |
 | **HumanEval+ Think** | **`T2` (Looped)** | **`156/164 (95.12%)`** | **`+3/-1` (`+1.22 pp`)** | **`763.0` (`-39.2%`)** | `81.9 tok/s` | **`1,527.4s` (25.5분, `-8.3%`)** | **`0`** |
+| **HumanEval+ Think** | `T2_super` (`4.0 MB` 어댑터) | `155/164 (94.51%)` | `+2/-1` (`+0.61 pp`) | `768.5` (`-38.8%`) | `82.1 tok/s` | `1,534.4s` (25.6분, `-7.9%`) | `1` |
 
-> **검증 주석 (`Direct` `T1` vs `proxy_default` 3문항 차이 규명)**: `HumanEval/22` 재현 시험에서 `:18081` 직결 `T1`과 `:18091` `proxy_default`는 5/5 바이트 단위 완전 일치(`119 tok`)를 확인했고, `HumanEval/116`은 프록시 없는 `:18081` 직결 반복 호출에서도 `1024 / 379 tok`로 변동했다. 즉 3문항 차이는 프록시 결함이 아니라 `--spec 4` MTP 투기 디코딩·FP16 경계 토큰 비결정성에서 기인한다.
+> **검증 주석**:
+> - **`Direct` `T1` vs `proxy_default` 3문항 차이**: `HumanEval/22` 재현 시험에서 `:18081` 직결 `T1`과 `:18091` `proxy_default`는 5/5 바이트 완전 일치(`119 tok`)를 확인했고, `HumanEval/116`은 프록시 없는 `:18081` 직결 반복 호출에서도 `1024 / 379 tok`로 변동했다. 즉 3문항 차이는 프록시 결함이 아니라 `--spec 4` MTP·FP16 경계 토큰 비결정성에서 기인한다.
+> - **`Think` `T2` vs `T2_super` 상보성**: 단일 함수 사고 코딩 단독 1등은 기본 `T2`(`156/164`, `length_caps=0`)이지만, `T2`가 유일하게 놓친 `HumanEval/124`를 `T2_super`가 통과해 두 Arm 합집합 오라클은 **`157/164 (95.73%, T1 대비 +3/-0)`**를 기록했다. 즉 2단 기본 위임은 `T2`로 두고 `T2_super`는 3단 `FLoTriS-APEX`의 다양성 후보(`B_super`)로 병렬 배치하는 구조가 실측으로도 유리하다.
 
 #### Phase 2 / 3 진행 현황 (Colab 소비자 `IQ3_S` + 원본 `Niko1221/Strata`)
 
