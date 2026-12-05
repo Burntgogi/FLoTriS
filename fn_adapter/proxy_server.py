@@ -1,8 +1,8 @@
-"""Runnable OpenAI-compatible Layer-0 (G0) Harness Policy Proxy for Hikari Strata.
+"""Runnable OpenAI-compatible 3-Stage Loop-Shift Policy Proxy for FLoTriS / Strata.
 
 Sits cleanly between agent harnesses (pi / OpenCode / Hermes / T3 / Codex) and
-Hikari's live Strata server (default http://127.0.0.1:18081) WITHOUT touching the
-production Strata binary or conflicting with `ko_serving_policy.py`.
+the live Strata server (default http://127.0.0.1:18081) WITHOUT modifying the
+upstream Strata binary.
 
 Features:
   - Non-tool plain chat requests pass through untouched (0% base degradation).
@@ -571,7 +571,7 @@ def make_handler(state: ProxyState):
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Layer-0 FN Harness Policy Proxy for Hikari Strata")
+    ap = argparse.ArgumentParser(description="FLoTriS 3-Stage Loop-Shift Policy Proxy for Strata")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=18091)
     ap.add_argument("--upstream", default="http://127.0.0.1:18081")
