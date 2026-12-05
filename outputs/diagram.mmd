@@ -1,0 +1,31 @@
+flowchart TD
+    U["사용자 / 코딩 에이전트 요청<br/>(T3 · Codex · OpenCode · CLI)"] --> P["FLoTriS 변속 프록시 strata-fn-proxy<br/>127.0.0.1:18091"]
+
+    P --> R{"3단 변속 경로 판정"}
+    R -- "1단: 일반 평문 채팅 또는<br/>미위임 도구 호출" --> F1["1단 고속 경로 (Default)<br/>loop_passes=1 · MTP 49K<br/>123~134 tok/s · 한자 금지 유지"]
+    R -- "2단: 명시적 위임<br/>(X-FN-Loop-Delegate: 1 / -agent)" --> F2["2단 적응형 루프 변속<br/>정상 턴 T=2 · 오류 턴 T=3<br/>사고토큰 -39% · 출력 축약 · JSON 수리"]
+    R -- "3단: 명시적 스킬 호출<br/>(/fn-proxy/apex-repo-verify · repo_apex.py)" --> A0["3단 자체 설계 FLoTriS-APEX 검증 엔진<br/>(격리 임시 체크아웃 · 원본 무수정)"]
+
+    F1 --> S["Strata 엔진 18081 (v0.2.29-mtp49k)<br/>IQ3_S · 262K · Vision · --resident-experts"]
+    F2 --> S
+
+    A0 --> C1["후보 1: C_diverse<br/>T=2 · s=0.0 · temp=0.65"]
+    A0 --> C2["후보 2: A_base (앵커)<br/>T=2 · s=0.0 · temp=0.0"]
+    A0 --> C3["후보 3: B_super (4.1 MB)<br/>T=2 · s=1.0 · temp=0.0"]
+
+    C1 --> SV["공개 테스트 + Auto-Salvage<br/>(턴 초과 시 public 통과 코드 회수)"]
+    C2 --> SV
+    C3 --> SV
+
+    SV --> V{"공개 테스트 통과 후보 존재?"}
+    V -- "0건" --> WH["Warm-Handoff Rescue<br/>최선 부분 체크포인트 + 직전 pytest 오류로 이어달리기"]
+    WH --> CT
+    V -- "1건 이상" --> TG["독립 Spec + Metamorphic 테스트 생성<br/>(후보 diff 비노출 · 확증 편향 0%)"]
+
+    TG --> CT["CodeT 유효성 필터<br/>(전원 실패 환각 테스트 폐기)"]
+    CT --> TB{"상위 후보 동점?"}
+    TB -- "예" --> DF["Differential Tie-Breaker<br/>두 후보 diff 기반 타겟 반례 테스트"]
+    TB -- "아니오" --> CG
+    DF --> CG["폐루프 CEGIS 자가 수리<br/>Strict Pareto Gate: public 통과 + 0 회귀 + 엄격 증가"]
+
+    CG --> OUT["최종 검증 패치 반환<br/>(오라클 포획 100% · 역전 0건)"]

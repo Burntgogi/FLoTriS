@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FLoTriS — Qwen 3.8 Flash-Next 3단 루프 변속 &amp; 자체 설계 FLoTriS-APEX 인터랙티브 설명서</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #1f2630;
+    --border: #30363d;
+    --text: #f0f6fc;
+    --muted: #8b949e;
+    --blue: #58a6ff;
+    --green: #3fb950;
+    --amber: #d29922;
+    --purple: #a371f7;
+    --red: #f85149;
+    --radius: 12px;
+    --mono: Consolas, 'Cascadia Mono', ui-monospace, monospace;
+    --sans: 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, -apple-system, sans-serif;
+  }
+  body.light {
+    --bg: #f6f8fa;
+    --surface: #ffffff;
+    --surface-2: #f0f3f6;
+    --border: #d0d7de;
+    --text: #1f2328;
+    --muted: #59636e;
+    --blue: #0969da;
+    --green: #1a7f37;
+    --amber: #9a6700;
+    --purple: #8250df;
+    --red: #cf222e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    padding: 24px 18px 64px;
+  }
+  .container { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+  header {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 22px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .eyebrow { font-family: var(--mono); font-size: 12px; color: var(--blue); font-weight: 700; letter-spacing: 0.06em; }
+  h1 { font-size: 26px; margin-top: 4px; }
+  .lead { color: var(--muted); font-size: 14px; margin-top: 6px; max-width: 720px; }
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .kpi .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi .v { font-size: 24px; font-weight: 800; font-family: var(--mono); margin-top: 4px; color: var(--green); }
+  .kpi .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+  }
+  .card h2 { font-size: 17px; margin-bottom: 4px; }
+  .card .desc { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .pill {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 8px 13px;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: var(--sans);
+    font-weight: 600;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .pill.active { border-color: var(--blue); background: rgba(88, 166, 255, 0.14); color: var(--blue); }
+
+  .sim-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; }
+  .sim-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+  }
+  .b-green { background: rgba(63,185,80,0.18); color: var(--green); border: 1px solid var(--green); }
+  .b-amber { background: rgba(210,153,34,0.18); color: var(--amber); border: 1px solid var(--amber); }
+  .b-purple { background: rgba(163,113,247,0.18); color: var(--purple); border: 1px solid var(--purple); }
+  .b-red { background: rgba(248,81,73,0.18); color: var(--red); border: 1px solid var(--red); }
+
+  .kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 10px; font-size: 13px; margin-top: 6px; }
+  .kv .key { color: var(--muted); }
+  .kv .val { font-family: var(--mono); font-weight: 600; }
+
+  pre {
+    background: #090d12;
+    color: #c9d1d9;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  body.light pre { background: #1f2328; color: #f0f6fc; }
+
+  .steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .step-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: all 0.15s;
+  }
+  .step-card.on { opacity: 1; border-color: var(--purple); box-shadow: 0 0 0 1px var(--purple); }
+  .step-num { font-family: var(--mono); font-size: 11px; color: var(--purple); font-weight: 700; }
+  .step-title { font-size: 12px; font-weight: 700; margin-top: 2px; }
+
+  .chart-bars { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+  .bar-row { display: grid; grid-template-columns: 170px 1fr 90px; align-items: center; gap: 10px; font-size: 13px; }
+  .bar-track { height: 22px; background: var(--surface-2); border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; border-radius: 5px; transition: width 0.35s ease; }
+  .bar-val { font-family: var(--mono); font-weight: 700; text-align: right; }
+
+  .media-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .media-frame {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .media-frame img, .media-frame video { width: 100%; border-radius: 8px; display: block; border: 1px solid var(--border); }
+  .caption { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; border-left: 3px solid var(--border); padding-left: 10px; }
+
+  @media (max-width: 760px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sim-grid, .media-grid { grid-template-columns: 1fr; }
+    .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bar-row { grid-template-columns: 130px 1fr 74px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <div class="eyebrow">FLoTriS · FLASH-NEXT · LOOP · TRI · SHIFT · BY SERIO · APACHE 2.0</div>
+      <h1>FLoTriS</h1>
+      <p class="lead">
+        <strong>Qwen 3.8 Flash-Next 3단 루프 변속 프록시 &amp; 자체 설계 <code>FLoTriS-APEX</code> 검증(3후보·반례·CEGIS) 엔진.</strong>
+        로컬 3비트 모델(<code>IQ3_S</code>, RTX 3090×2)의 기본 속도와 한자 혼입 금지 정책은 지키면서,
+        2단 위임 루프 변속과 3단 <code>FLoTriS-APEX</code>로 고난도 버그 해결률을 <strong>4.0배</strong> 끌어올린 구조를 직접 탐색합니다.
+      </p>
+    </div>
+    <button class="theme-btn" id="themeToggle" type="button">라이트 모드</button>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi">
+      <div class="k">클린 단일 실행 (16과제)</div>
+      <div class="v">12 / 16</div>
+      <div class="s">75.0% · Stock T=1 (3/16) 대비 4.0×</div>
+    </div>
+    <div class="kpi">
+      <div class="k">HumanEval+ Think (164)</div>
+      <div class="v">95.1%</div>
+      <div class="s">토큰 -39.2% · 벽시계 시간 -8.3% 단축</div>
+    </div>
+    <div class="kpi">
+      <div class="k">누적 오라클 포획 · 역전</div>
+      <div class="v">100%</div>
+      <div class="s">26/26 · A_base 대비 역전 0건</div>
+    </div>
+    <div class="kpi">
+      <div class="k">하드웨어 · 테스트</div>
+      <div class="v">128 PASS</div>
+      <div class="s">4.1 MB 어댑터 · 한자 0 · NVMe FD 0</div>
+    </div>
+  </section>
+
+  <!-- Interactive Module 1: Routing Simulator -->
+  <section class="card">
+    <h2>1. 요청 경로 시뮬레이터 (FLoTriS 3단 변속: 1단 고속 · 2단 루프 · 3단 FLoTriS-APEX)</h2>
+    <p class="desc">요청 유형을 선택하면 <code>strata-fn-proxy (:18091)</code>가 실제로 적용하는 <code>loop_passes</code>, 예상 속도, 가드레일과 호출 명령이 바뀝니다.</p>
+    <div class="btn-row" id="routeBtns">
+      <button class="pill active" data-mode="plain">1단: 일반 한국어 채팅</button>
+      <button class="pill" data-mode="tool_undel">1단: 도구 호출 (미위임 기본)</button>
+      <button class="pill" data-mode="tool_del_ok">2단: 위임 코딩 턴 (정상 T=2)</button>
+      <button class="pill" data-mode="tool_del_err">2단+: 위임 코딩 턴 (오류 직후 T=3)</button>
+      <button class="pill" data-mode="apex_skill">3단: 고난도 버그·PR (FLoTriS-APEX)</button>
+    </div>
+    <div class="sim-grid">
+      <div class="sim-box" id="routeSummary"></div>
+      <div class="sim-box">
+        <div class="eyebrow" style="margin-bottom:8px;">실제 호출 예시 (복사 가능)</div>
+        <pre id="routeCmd"></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Interactive Module 2: APEX Step-Through -->
+  <section class="card">
+    <h2>2. 자체 설계 FLoTriS-APEX 3후보 + 반례 테스트 + CEGIS 자가 수리 단계별 체험</h2>
+    <p class="desc">실제 Hikari 실측 과제 4건을 골라 1~5단계를 눌러 보면, <code>FLoTriS-APEX</code>가 어떻게 통과 패치를 고르거나 고쳐내는지(그리고 어디서 한계에 닿는지) 확인할 수 있습니다.</p>
+    <div class="btn-row" id="caseBtns">
+      <button class="pill active" data-case="dijkstra">dijkstra_k_shortest (CEGIS 자가 치유)</button>
+      <button class="pill" data-case="btree">b_tree_split_merge (Auto-Salvage + 4.1MB)</button>
+      <button class="pill" data-case="scc">scc_condensation_dag (2-후보 조기종료)</button>
+      <button class="pill" data-case="rref">rational_rref_solver (확인된 모델 한계)</button>
+    </div>
+    <div class="steps" id="stepCards">
+      <div class="step-card on" data-step="0"><div class="step-num">STEP 1</div><div class="step-title">3후보 생성</div></div>
+      <div class="step-card" data-step="1"><div class="step-num">STEP 2</div><div class="step-title">공개 테스트 · 회수</div></div>
+      <div class="step-card" data-step="2"><div class="step-num">STEP 3</div><div class="step-title">독립 반례 · CodeT</div></div>
+      <div class="step-card" data-step="3"><div class="step-num">STEP 4</div><div class="step-title">동점 분별 · CEGIS</div></div>
+      <div class="step-card" data-step="4"><div class="step-num">STEP 5</div><div class="step-title">최종 판정 (외부 채점)</div></div>
+    </div>
+    <div class="sim-box" id="stepDetail"></div>
+  </section>
+
+  <!-- Interactive Module 3: Verified Benchmark Switcher -->
+  <section class="card">
+    <h2>3. 실측 성능 비교 (외부 독립 pytest · 히든 누수 0%)</h2>
+    <p class="desc">비교 기준을 전환해 동일 서버(<code>v0.2.29-mtp49k</code>) 단일 실행과 누적 관측 결과를 직접 비교하세요.</p>
+    <div class="btn-row" id="benchBtns">
+      <button class="pill active" data-suite="total16">전체 16과제 (클린 단일실행)</button>
+      <button class="pill" data-suite="hard10">Hard10 (10과제)</button>
+      <button class="pill" data-suite="unseen6">Unseen6 OOD (6과제)</button>
+      <button class="pill" data-suite="peak">누적 상한 비교 (v1+v2 재검증 포함)</button>
+    </div>
+    <div class="chart-bars" id="benchBars"></div>
+    <p class="note" id="benchNote"></p>
+  </section>
+
+  <!-- Module 4: Diagram & Video -->
+  <section class="card">
+    <h2>4. 작동 도해 및 60초 설명 영상</h2>
+    <p class="desc">정적 흐름도(<code>diagram.svg</code>)와 60초 한국어 자막 영상(<code>qwen38-fn-apex.webm</code> / <code>.mp4</code>)을 한 페이지에서 확인합니다.</p>
+    <div class="media-grid">
+      <div class="media-frame">
+        <a href="diagram.svg" target="_blank" rel="noopener"><img src="diagram.svg" alt="Qwen 3.8 FN SuperLoop 및 APEX 작동 흐름도" /></a>
+        <div class="caption">클릭하면 원본 SVG 도해를 새 탭에서 확대해 볼 수 있습니다. (<a href="diagram.mmd" style="color:var(--blue)">Mermaid 원본</a>)</div>
+      </div>
+      <div class="media-frame">
+        <video controls preload="metadata" poster="../assets/web-preview.jpg">
+          <source src="qwen38-fn-apex.webm" type="video/webm" />
+          <source src="qwen38-fn-apex.mp4" type="video/mp4" />
+          브라우저가 HTML5 영상을 지원하지 않습니다.
+        </video>
+        <div class="caption">1280×720 · 24fps · 60초 · 한국어 자막 내장 (음성 없음). <a href="qwen38-fn-apex.srt" style="color:var(--blue)">SRT 자막</a></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const ROUTES = {
+  plain: {
+    badge: "1A · 기본 고속 경로 (자동 기본값)",
+    badgeClass: "b-green",
+    kv: [
+      ["실행 엔진", "Strata 18081 (v0.2.29-mtp49k)"],
+      ["loop_passes", "1 (프록시 자동 주입 · 명시 시 존중)"],
+      ["super_scale", "0.0 (어댑터 비활성)"],
+      ["실측 속도", "79~126 tok/s (MTP 49K +2.5%)"],
+      ["가드레일", "한자 혼입 금지 · 262K · 비전 · NVMe FD=0"],
+      ["적합 용도", "일반 대화, 번역·요약, 빠른 질의응답"]
+    ],
+    cmd: `curl -s http://127.0.0.1:18091/v1/chat/completions \\
+  -H "Authorization: Bearer $STRATA_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "qwen3.8-flash-next-iq3_s-dual",
+    "messages": [{"role": "user", "content": "asyncio 장단점을 3줄로 요약해줘."}]
+  }'`
+  },
+  tool_undel: {
+    badge: "1A · 미위임 도구 호출 (고속 유지)",
+    badgeClass: "b-green",
+    kv: [
+      ["실행 엔진", "Strata 18081 + 프록시 도구 보조"],
+      ["loop_passes", "1 (미위임이므로 T=2 자동 승격 안 함)"],
+      ["프록시 보조", "긴 도구 출력 축약 + 깨진 JSON 인자 수리"],
+      ["실측 응답", "~0.83s (오류 턴이어도 속도 저하 없음)"],
+      ["가드레일", "원치 않는 30~40% 지연 차단"],
+      ["적합 용도", "간단한 파일 검색, 빠른 단발 편집"]
+    ],
+    cmd: `curl -s http://127.0.0.1:18091/v1/chat/completions \\
+  -H "Authorization: Bearer $STRATA_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "qwen3.8-flash-next-iq3_s-dual",
+    "tools": [{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],
+    "messages": [{"role": "user", "content": "README.md를 읽어줘."}]
+  }'`
+  },
+  tool_del_ok: {
+    badge: "1B · 위임 코딩 턴 (정상 T=2)",
+    badgeClass: "b-amber",
+    kv: [
+      ["위임 신호", "X-FN-Loop-Delegate: 1 | X-FN-Profile: agent | -agent"],
+      ["loop_passes", "2 (내부 순환 추론 2회)"],
+      ["실측 성능", "고난도 16과제 단독 9/16 (56.3%, Stock 대비 3×)"],
+      ["실측 속도", "~49~57 tok/s (T=1 대비 약 30~40% 느림)"],
+      ["프록시 보조", "출력 축약 + 루프 감지 + JSON 수리"],
+      ["적합 용도", "실시간 인터랙티브 멀티턴 코딩 위임"]
+    ],
+    cmd: `curl -s http://127.0.0.1:18091/v1/chat/completions \\
+  -H "Authorization: Bearer $STRATA_API_KEY" \\
+  -H "X-FN-Loop-Delegate: 1" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "qwen3.8-flash-next-iq3_s-dual",
+    "tools": [...],
+    "messages": [{"role": "user", "content": "이 모듈의 동시성 버그를 고쳐줘."}]
+  }'`
+  },
+  tool_del_err: {
+    badge: "1B+ · 위임 오류 복구 턴 (자동 T=3 승격)",
+    badgeClass: "b-amber",
+    kv: [
+      ["감지 조건", "직전 tool 응답에 ok:false / exit_code!=0 / Traceback"],
+      ["loop_passes", "3 (error_recovery_boost 자동 승격)"],
+      ["통계 기록", "/fn-proxy/stats -> adaptive_error_boosts += 1"],
+      ["실측 확인", "Hikari :18091에서 미위임 0회 vs 위임 1회 검증"],
+      ["안전 장치", "일반 채팅·미위임 도구에는 절대 발동 안 함"],
+      ["적합 용도", "pytest 실패 직후 원인 재진단 및 탈출"]
+    ],
+    cmd: `# 직전 tool 메시지가 실패(exit_code=1)인 상태에서 위임 헤더 전달
+curl -s http://127.0.0.1:18091/v1/chat/completions \\
+  -H "Authorization: Bearer $STRATA_API_KEY" \\
+  -H "X-FN-Loop-Delegate: 1" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "qwen3.8-flash-next-iq3_s-dual",
+    "tools": [...],
+    "messages": [..., {"role":"tool","tool_call_id":"c1","content":"{\\"ok\\":false,\\"exit_code\\":1}"}]
+  }'`
+  },
+  apex_skill: {
+    badge: "2단 · 스킬형 APEX 검증 엔진 (비동기 위임)",
+    badgeClass: "b-purple",
+    kv: [
+      ["호출 방식", "CLI repo_apex.py 또는 POST /fn-proxy/apex-repo-verify"],
+      ["핵심 단계", "3후보 + Auto-Salvage + Metamorphic/CodeT + Diff + CEGIS"],
+      ["실측 성능", "클린 단일실행 12/16 (75.0%), 오라클 포획 100%, 역전 0건"],
+      ["소요 시간", "검증 전용 ~21초 · 전체 3후보 생성 포함 평균 ~5분"],
+      ["저장소 안전", "임시 격리 복사본 실행 (--apply 없으면 원본 0바이트 수정)"],
+      ["적합 용도", "테스트 스위트가 있는 난해한 버그·PR 비동기 해결"]
+    ],
+    cmd: `python -m fn_adapter.repo_apex \\
+  --repo /path/to/git-repo \\
+  --issue "clamp(x, lo, hi) must raise ValueError when lo > hi" \\
+  --test-cmd "pytest -q" \\
+  --candidate A=cand_a.diff \\
+  --candidate B=cand_b.diff \\
+  --base-url http://127.0.0.1:18091`
+  }
+};
+
+const CASES = {
+  dijkstra: {
+    label: "dijkstra_k_shortest (Unseen6 · CEGIS 자가 수리 실증)",
+    steps: [
+      "3후보 생성: C_diverse(T=2, temp=0.65), A_base(T=2, temp=0.0), B_super(T=2, 4.1MB 어댑터)를 동일 Strata 서버에서 전환 실행했습니다.",
+      "공개 테스트: C_diverse와 A_base가 기본 public 테스트(1/1)를 통과했지만, 둘 다 숨겨진 엣지케이스 버그를 안고 있었습니다.",
+      "독립 반례 검증: 후보 diff를 숨긴 채 docs/spec.md만으로 22개의 계약+메타모픽 반례 pytest를 생성했습니다. C_diverse는 20/22로 2건 실패했습니다.",
+      "폐루프 CEGIS 자가 수리: 실패한 반례 트레이스백을 주입해 1회 외과적 수리를 수행 → C_diverse_cegis(21/22)가 public 통과 + 0회귀 + 엄격 증가(+1) Pareto Gate를 통과해 승격됐습니다.",
+      "최종 외부 채점: 원래 실패였던 C_diverse(FAIL)와 A_base(FAIL)를 넘어 C_diverse_cegis가 PASS(1)를 획득했습니다. (독립 2회 연속 재현)"
+    ]
+  },
+  btree: {
+    label: "b_tree_split_merge (Unseen6 · Auto-Salvage + 4.1MB B_super)",
+    steps: [
+      "3후보 생성: 복잡한 B-Tree 분할/병합 구현으로 인해 C_diverse(213줄), A_base, B_super(221줄) 모두 16턴 한도에 도달해 finish()를 호출하지 못했습니다.",
+      "Auto-Salvage 회수: 기존 하네스는 3후보를 모두 탈락시켰지만, APEX v2는 궤적에서 워크스페이스를 복원해 3후보 모두 문법 유효 + public 1/1 통과 상태임을 확인하고 회수했습니다.",
+      "독립 반례 검증: 21개 유효 스펙+메타모픽 테스트를 병렬 실행한 결과 A_base 13/21, C_diverse 12/21, B_super 21/21로 격차가 벌어졌습니다.",
+      "선택 단계: B_super가 압도적 1위(21 vs 13 vs 12)이므로 Differential Tie-Breaker와 추가 수리 없이 즉시 확정했습니다.",
+      "최종 외부 채점: A_base(FAIL)·C_diverse(FAIL)는 모두 탈락했고, 4.1 MB 초경량 어댑터 B_super만 유일하게 PASS(1)했습니다."
+    ]
+  },
+  scc: {
+    label: "scc_condensation_dag (Hard10 · 2-후보 합의 조기종료)",
+    steps: [
+      "1차 탐색: C_diverse(temp=0.65)가 공개 테스트를 통과하고 23개 독립 Spec+Metamorphic 테스트를 100%(23/23) 통과했습니다.",
+      "단일 후보 조기종료 금지: APEX v2는 1개 후보만 믿지 않고 기준 앵커 A_base(temp=0.0)를 추가 실행해 교차 확인했습니다.",
+      "독립 합의 검증: A_base도 공개 테스트와 동일한 23개 독립 반례 테스트를 100%(23/23, 실패 0건) 통과했습니다.",
+      "2-후보 합의 조기종료: 서로 다른 샘플링(temp=0.65 vs 0.0)이 모두 23/23 만점으로 합의했으므로 B_super와 Differential 단계를 생략했습니다.",
+      "최종 외부 채점: 소요 시간을 452.2초 → 210.9초로 절반 이상 단축하면서 안정적으로 PASS(1)를 달성했습니다."
+    ]
+  },
+  rref: {
+    label: "rational_rref_solver (Hard10 · 확인된 IQ3_S 모델 한계)",
+    steps: [
+      "3후보 생성: C_diverse(31s), A_base(39s), B_super(44s) 모두 빠르게 구현을 마치고 공개 테스트(1/1)를 통과했습니다.",
+      "공개 테스트: 3후보 모두 정상 제출되어 Auto-Salvage나 Warm-Handoff는 필요하지 않았습니다.",
+      "독립 반례 검증: 21~23개의 독립 스펙+메타모픽 테스트에서 A_base(21/21)와 C_diverse(21/21)가 동점으로 만점을 받았고 B_super(15/21)는 뒤처졌습니다.",
+      "Differential Tie-Breaker & CEGIS: 두 후보의 diff를 겨냥한 6개 추가 분별 테스트에서도 A_base 6 vs C_diverse 6으로 동점, CEGIS도 수정할 버그를 찾지 못해 앵커 A_base를 유지했습니다.",
+      "최종 외부 채점: 3후보 모두 히든 테스트 실패(oracle=0). 검증기가 잘못 고른 것이 아니라 3비트 IQ3_S 모델의 공통 추론 사각지대(현 상한선)로 객관 기록했습니다."
+    ]
+  }
+};
+
+const BENCHES = {
+  total16: {
+    note: "동일 서버(v0.2.29-mtp49k) 클린 단일 실행 16과제 기준. APEX v2는 동일 실행의 모든 단일 솔버보다 +3과제(+18.8pp) 높고, 오라클 포획 12/12(100%), 역전 0건입니다.",
+    rows: [
+      { name: "Stock T=1 (원본)", pct: 18.8, txt: "3/16 (18.8%)", color: "#6e7681" },
+      { name: "B_super 단독 (4.1MB)", pct: 50.0, txt: "8/16 (50.0%)", color: "#a371f7" },
+      { name: "A_base 단독 (T=2)", pct: 56.3, txt: "9/16 (56.3%)", color: "#58a6ff" },
+      { name: "C_diverse 단독 (0.65)", pct: 56.3, txt: "9/16 (56.3%)", color: "#d29922" },
+      { name: "APEX v2 클린 단일실행", pct: 75.0, txt: "12/16 (75.0%)", color: "#3fb950" }
+    ]
+  },
+  hard10: {
+    note: "10개 고난도 알고리즘·시스템 멀티파일 과제(Hard10). Stock T=1 30%에서 APEX v2 80%로 +50pp 상승했습니다.",
+    rows: [
+      { name: "Stock T=1 (원본)", pct: 30.0, txt: "3/10 (30.0%)", color: "#6e7681" },
+      { name: "B_super 단독", pct: 60.0, txt: "6/10 (60.0%)", color: "#a371f7" },
+      { name: "A_base 단독", pct: 70.0, txt: "7/10 (70.0%)", color: "#58a6ff" },
+      { name: "C_diverse 단독", pct: 70.0, txt: "7/10 (70.0%)", color: "#d29922" },
+      { name: "APEX v2 클린 단일실행", pct: 80.0, txt: "8/10 (80.0%)", color: "#3fb950" }
+    ]
+  },
+  unseen6: {
+    note: "학습·튜닝에 전혀 노출되지 않은 OOD 6과제(Unseen6). 동일 실행 개별 솔버(모두 2/6) 대비 APEX v2가 2배(4/6) 통과했습니다.",
+    rows: [
+      { name: "Stock T=1 (원본)", pct: 0.0, txt: "0/6 (0.0%)", color: "#6e7681" },
+      { name: "A_base / B_super / C_div", pct: 33.3, txt: "2/6 (33.3%)", color: "#58a6ff" },
+      { name: "APEX v2 클린 단일실행", pct: 66.7, txt: "4/6 (66.7%)", color: "#3fb950" },
+      { name: "Method 1 CodeT (v0.2.27)", pct: 83.3, txt: "5/6 (83.3%)", color: "#d29922" }
+    ]
+  },
+  peak: {
+    note: "단일 실행 외에 v1(12/16) + v2 구조 결함 수정 타겟 재검증(2/4)을 합산하면 14/16(87.5%, unseen6 6/6)까지 도달 가능함이 확인됐습니다. 단, 공식 대표 수치는 각주 없는 단일 실행 12/16(75.0%)을 기준으로 삼습니다.",
+    rows: [
+      { name: "Stock T=1 (원본)", pct: 18.8, txt: "3/16 (18.8%)", color: "#6e7681" },
+      { name: "APEX v2 클린 단일실행", pct: 75.0, txt: "12/16 (75.0%)", color: "#58a6ff" },
+      { name: "v1 + v2 결함수정 합산*", pct: 87.5, txt: "14/16 (87.5%)", color: "#3fb950" }
+    ]
+  }
+};
+
+let activeCase = "dijkstra";
+let activeStep = 0;
+
+function renderRoute(mode) {
+  const r = ROUTES[mode];
+  document.getElementById("routeSummary").innerHTML =
+    `<span class="badge ${r.badgeClass}">${r.badge}</span>` +
+    `<div class="kv">${r.kv.map(([k, v]) => `<div class="key">${k}</div><div class="val">${v}</div>`).join("")}</div>`;
+  document.getElementById("routeCmd").textContent = r.cmd;
+}
+
+function renderStep() {
+  const c = CASES[activeCase];
+  document.querySelectorAll("#stepCards .step-card").forEach(el => {
+    el.classList.toggle("on", Number(el.dataset.step) === activeStep);
+  });
+  document.getElementById("stepDetail").innerHTML =
+    `<div class="eyebrow" style="margin-bottom:6px;">${c.label} · STEP ${activeStep + 1} / 5</div>` +
+    `<p style="font-size:14px;">${c.steps[activeStep]}</p>`;
+}
+
+function renderBench(suite) {
+  const b = BENCHES[suite];
+  document.getElementById("benchBars").innerHTML = b.rows.map(row => `
+    <div class="bar-row">
+      <div>${row.name}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, row.pct)}%;background:${row.color}"></div></div>
+      <div class="bar-val">${row.txt}</div>
+    </div>
+  `).join("");
+  document.getElementById("benchNote").textContent = b.note;
+}
+
+document.getElementById("routeBtns").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-mode]");
+  if (!btn) return;
+  document.querySelectorAll("#routeBtns .pill").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  renderRoute(btn.dataset.mode);
+});
+
+document.getElementById("caseBtns").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-case]");
+  if (!btn) return;
+  document.querySelectorAll("#caseBtns .pill").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  activeCase = btn.dataset.case;
+  activeStep = 0;
+  renderStep();
+});
+
+document.getElementById("stepCards").addEventListener("click", e => {
+  const card = e.target.closest(".step-card");
+  if (!card) return;
+  activeStep = Number(card.dataset.step);
+  renderStep();
+});
+
+document.getElementById("benchBtns").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-suite]");
+  if (!btn) return;
+  document.querySelectorAll("#benchBtns .pill").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  renderBench(btn.dataset.suite);
+});
+
+document.getElementById("themeToggle").addEventListener("click", () => {
+  const light = document.body.classList.toggle("light");
+  document.getElementById("themeToggle").textContent = light ? "다크 모드" : "라이트 모드";
+});
+
+renderRoute("plain");
+renderStep();
+renderBench("total16");
+</script>
+</body>
+</html>
