@@ -14,9 +14,10 @@
 |---|---|---|---|
 | **자체 멀티파일 에이전트 코딩** | `hard10` (10) + `unseen6` (6) = 16과제 | **완료** | Stock `T=1` **`3/16 (18.8%)`** → 2단 위임 `T=2` **`9/16 (56.3%)`** → 3단 **FLoTriS-APEX** 단일실행 **`12/16 (75.0%, 4.0×)`**, 오라클 포획 `100%`, 역전 `0` |
 | **자체 직접 코딩·회귀 가드** | `direct8` (8) + `3-Probe` (한국어·수학·비전) | **완료** | `direct8 6/8` (회귀 `0%`), `3-Probe 3/3` |
-| **실전 Git PR 격리 검증** | 5종 범용 Git 저장소 (`flotris-apex`) | **완료** | 클린 후보 존재 4개 저장소 **`4/4 (100%)` 오라클 포획**, 원본 무수정 `5/5`; 전원 버그 사례에서 Unanimous-Failure CEGIS 구제 로직 도출·반영 (`pytest 133 passed`) |
+| **실전 Git PR 격리 검증** | 5종 범용 Git 저장소 (`flotris-apex`) | **완료 (`5/5`)** | 클린 후보 존재 4개 저장소 `4/4 (100%)` 오라클 포획 + 전원 버그 5번째 저장소 **Unanimous-Failure Pareto CEGIS Rescue** 자가 치유(`20/23 → 23/23`, `+3`, `42.58s`)로 최종 **`5/5 (100%)` 히든 통과**, 원본 무수정 `5/5` (`pytest 133 passed`) |
 | **공식 Phase 1 (`HumanEval+` 2종)** | `HumanEval+ Direct` (`164`) + `HumanEval+ Think` (`164`, 3-way) | **완료 (984회)** | **Direct**: `T1 155/164 (94.51%, 131.3 t/s, 282.9s)` vs `proxy_default 152/164 (92.68%, 133.8 t/s, 286.7s)` vs 강제 `T2 152/164 (92.68%, 93.7 t/s, 375.8s)`<br>**Think**: `T1 154/164 (93.90%, 1,254.8 tok, 1,666.2s)` → **`T2 156/164 (95.12%, +3/-1, 763.0 tok [-39.2%], 1,527.4s [-8.3%], cap 0)`** / `T2_super 155/164 (94.51%, +2/-1, 768.5 tok [-38.8%], 1,534.4s [-7.9%], cap 1)` (`T2 ∪ T2_super` 오라클 `157/164 = 95.73%`) |
-| **공식 Phase 2 (`24k` Gate-2 3종)** | `LiveCodeBench v6` (`40`), `AIME 2025` (`30`), `GPQA-Diamond` (`50`) | **진행 중** | Colab 소비자 `IQ3_S` + 원본 `Niko1221/Strata` ([`03_colab_upstream_eval_apex.ipynb`](../colab/03_colab_upstream_eval_apex.ipynb)) 및 로컬 `2× RTX 3090` `AIME 2025 (30 @ 24k)` `[T1, T2, T2_super]` 병행 측정 중 |
+| **공식 Phase 2A (`AIME 2025`, `24k`)** | `AIME 2025` (`30`, 3-way) | **완료 (90회)** | `T1 28/30 (93.33%, 8,389.5 tok, 1,860.3s)` → **`T2 29/30 (96.67%, +2/-1, 7,207.2 tok [-14.1%], 2,377.2s, cap 0)`** / `T2_super 26/30 (86.67%, +1/-3, 7,161.7 tok [-14.6%])` (코딩 어댑터 수학 도메인 경계 확인) |
+| **공식 Phase 2B (`24k` Gate-2 잔여)** | `LiveCodeBench v6` (`40`), `GPQA-Diamond` (`50`) | **Colab 진행 중** | Colab 소비자 `IQ3_S` + 원본 `Niko1221/Strata` ([`03_colab_upstream_eval_apex.ipynb`](../colab/03_colab_upstream_eval_apex.ipynb))로 `T1/T2/T3_cd/APEX` 측정 |
 
 ---
 
