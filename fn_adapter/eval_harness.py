@@ -47,11 +47,18 @@ class KillGateThresholds:
 
 def exact_mcnemar_p(wins: int, losses: int) -> float:
     """Two-sided exact binomial test on discordant pairs (wins vs losses)."""
+    if wins < 0 or losses < 0:
+        raise ValueError(f"wins and losses must be non-negative, got ({wins}, {losses})")
     n = wins + losses
     if n == 0:
         return 1.0
     k = min(wins, losses)
-    tail = sum(math.comb(n, i) for i in range(k + 1)) / (1 << n)
+    if n <= 1000:
+        tail = sum(math.comb(n, i) for i in range(k + 1)) / (1 << n)
+    else:
+        log2 = math.log(2.0)
+        lg_n = math.lgamma(n + 1)
+        tail = sum(math.exp(lg_n - math.lgamma(i + 1) - math.lgamma(n - i + 1) - n * log2) for i in range(k + 1))
     return min(1.0, 2.0 * tail)
 
 
@@ -285,7 +292,9 @@ def evaluate_paired_ab(
         low, high = _one_sided_bounds(b, a)
         guardrails[suite] = {"n": len(ids), "delta_pp": 100.0 * float((a - b).mean()),
                              "lower95_pp": low, "upper95_pp": high}
-        if low < minimum:
+        if low is None or high is None:
+            missing.append(f"{suite} non-degradation unproven")
+        elif low < minimum:
             if high < minimum:
                 failures.append(f"{suite} regression ({high:+.2f}pp < {minimum:+.2f}pp)")
             else:

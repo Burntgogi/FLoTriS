@@ -19,21 +19,18 @@ pipeline from benchmark fixtures (`RealisticTask`) to ANY real Git repository an
 from __future__ import annotations
 
 import argparse
-import ast
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-import difflib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+from ._fast_worker import run_in_worker
 from .cross_verify_plugin import (
     CEGIS_REPAIR_SYSTEM_PROMPT,
     DIFFERENTIAL_TEST_GEN_PROMPT,
@@ -41,6 +38,7 @@ from .cross_verify_plugin import (
     SPEC_TEST_GEN_PROMPT,
     TestOutcome,
     _post_chat_completion,
+    build_candidate_unified_diff,
     combine_split_test_suites,
     evaluate_pareto_cegis_acceptance,
     extract_python_code_block,
@@ -86,16 +84,16 @@ class RepoApexResult:
 
 
 def validate_rel_path(rel_path: str) -> PurePosixPath:
-    """Reject absolute paths, parent traversal, `.git` internals, and empty paths."""
-    if not isinstance(rel_path, str) or not rel_path.strip():
-        raise ValueError("empty relative path")
+    """Reject absolute paths, parent traversal, `.git` internals, NUL bytes, and empty/dot paths."""
+    if not isinstance(rel_path, str) or not rel_path.strip() or "\x00" in rel_path:
+        raise ValueError("empty or invalid relative path")
     norm = rel_path.replace("\\", "/")
     p = PurePosixPath(norm)
     if p.is_absolute() or norm.startswith("/") or (len(norm) >= 2 and norm[1] == ":"):
         raise ValueError(f"absolute path not allowed: {rel_path!r}")
-    if any(part in ("..", "") for part in p.parts):
+    if not p.parts or any(part in ("..", "") for part in p.parts):
         raise ValueError(f"path traversal not allowed: {rel_path!r}")
-    if p.parts[0] == ".git":
+    if any(part.lower() == ".git" for part in p.parts):
         raise ValueError(f".git modification not allowed: {rel_path!r}")
     return p
 
@@ -153,10 +151,11 @@ def _materialize_candidate(repo_dir: Path, dst_dir: Path, cand: RepoCandidate) -
         if not ok:
             return False, f"git apply failed: {err}", {}
         effective.update(touched)
+    dst_resolved = dst_dir.resolve()
     for rel, content in cand.edits.items():
         p_rel = validate_rel_path(rel)
-        target = (dst_dir / Path(*p_rel.parts)).resolve()
-        if not str(target).startswith(str(dst_dir.resolve())):
+        target = (dst_resolved / Path(*p_rel.parts)).resolve()
+        if not target.is_relative_to(dst_resolved):
             raise ValueError(f"path escape detected: {rel!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8", newline="\n")
@@ -175,6 +174,7 @@ def run_repo_test_command(
     t0 = time.monotonic()
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
+    env.setdefault("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     src_sub = work_dir / "src"
     pp_parts = [str(src_sub)] if src_sub.is_dir() else []
     pp_parts.append(str(work_dir))
@@ -213,20 +213,38 @@ def run_isolated_repo_pytest(
 ) -> TestOutcome:
     """Run one generated pytest function against `repo_dir + edits` in a clean temp directory."""
     with tempfile.TemporaryDirectory(prefix="repo_apex_t_") as td:
-        work = Path(td)
+        work = Path(td).resolve()
         _copy_repo_to_temp(repo_dir, work)
         for rel, content in edits.items():
             p_rel = validate_rel_path(rel)
-            dest = work / Path(*p_rel.parts)
+            dest = (work / Path(*p_rel.parts)).resolve()
+            if not dest.is_relative_to(work):
+                raise ValueError(f"path escape detected: {rel!r}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(content, encoding="utf-8", newline="\n")
         tfile = work / "tests" / "_apex_generated_spec.py"
         tfile.parent.mkdir(parents=True, exist_ok=True)
         tfile.write_text(test_source, encoding="utf-8", newline="\n")
-        cmd = [sys.executable, "-m", "pytest", "-q", "--tb=short", str(tfile)]
-        res = run_repo_test_command(work, cmd, timeout_s=timeout_s)
-        tb = "" if res.ok else res.output[-1400:]
-        return TestOutcome(test_name, res.ok, tb, test_source)
+        extra_path = [str(work / "src")] if (work / "src").is_dir() else []
+        extra_path.append(str(work))
+        res = run_in_worker(
+            {
+                "kind": "pytest_unit",
+                "cwd": str(work),
+                "extra_path": extra_path,
+                "test_file": str(tfile),
+                "test_source": test_source,
+            },
+            timeout_s=timeout_s,
+        )
+        status = res.get("status")
+        if status == "timeout":
+            return TestOutcome(test_name, False, f"TimeoutExpired ({timeout_s}s)", test_source)
+        if status == "crashed":
+            return TestOutcome(test_name, False, f"OSError: worker crashed (rc={res.get('rc', -1)})", test_source)
+        ok = status == "done" and res.get("rc") == 0
+        tb = "" if ok else str(res.get("output") or res.get("error") or "")[-1400:]
+        return TestOutcome(test_name, ok, tb, test_source)
 
 
 def collect_repo_context(
@@ -238,15 +256,20 @@ def collect_repo_context(
     max_chars: int = 16_000,
 ) -> dict[str, Any]:
     """Collect pre-edit base source, docs, and existing tests strictly without leaking candidate diffs."""
+    root = repo_dir.resolve()
     chosen: list[str] = []
     seen: set[str] = set()
 
     def _add(rel: str) -> None:
-        norm = rel.replace("\\", "/")
+        try:
+            p_rel = validate_rel_path(rel)
+        except ValueError:
+            return
+        norm = p_rel.as_posix()
         if norm in seen:
             return
-        p = repo_dir / norm
-        if p.is_file() and p.stat().st_size <= 100_000:
+        p = (root / Path(*p_rel.parts)).resolve()
+        if p.is_relative_to(root) and p.is_file() and p.stat().st_size <= 100_000:
             seen.add(norm)
             chosen.append(norm)
 
@@ -331,17 +354,12 @@ def generate_repo_diff_tests_via_http(
     api_key: str = "",
     seed: int = 77,
 ) -> str:
-    chunks: list[str] = []
-    for path in sorted(set(edits_1) | set(edits_2)):
-        base_txt = (repo_dir / path).read_text(encoding="utf-8", errors="replace") if (repo_dir / path).is_file() else ""
-        a = edits_1.get(path, base_txt).splitlines(keepends=True)
-        b = edits_2.get(path, base_txt).splitlines(keepends=True)
-        if a == b:
-            continue
-        d = "".join(difflib.unified_diff(a, b, fromfile=f"Implementation_1/{path}", tofile=f"Implementation_2/{path}", n=3))
-        if d:
-            chunks.append(d)
-    diff_txt = "\n".join(chunks).strip()[:6000]
+    base_map = {
+        path: (repo_dir / path).read_text(encoding="utf-8", errors="replace")
+        for path in sorted(set(edits_1) | set(edits_2))
+        if (repo_dir / path).is_file()
+    }
+    diff_txt = build_candidate_unified_diff(base_map, edits_1, edits_2, max_chars=6000)
     if not diff_txt:
         return ""
     user_msg = (
@@ -716,7 +734,7 @@ def apply_edits_to_repo(repo_dir: Path, edits: Mapping[str, str]) -> list[str]:
     for rel, content in edits.items():
         p_rel = validate_rel_path(rel)
         dest = (root / Path(*p_rel.parts)).resolve()
-        if not str(dest).startswith(str(root)):
+        if not dest.is_relative_to(root):
             raise ValueError(f"path escape detected: {rel!r}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8", newline="\n")

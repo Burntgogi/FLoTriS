@@ -182,13 +182,13 @@ class ProxyState:
             self.raw_bytes -= size
 
     def publish_raw(self, entries, size):
-        if not entries:
+        if not entries or size < 0 or size > RAW_MAX_BYTES:
             return None
         scope = secrets.token_urlsafe(24)
         with self.lock:
             now = time.monotonic()
             self._expire_raw(now)
-            while self.raw_bytes + size > RAW_MAX_BYTES or len(self.raw_requests) >= RAW_MAX_REQUESTS:
+            while self.raw_requests and (self.raw_bytes + size > RAW_MAX_BYTES or len(self.raw_requests) >= RAW_MAX_REQUESTS):
                 _, (_, removed, _) = self.raw_requests.popitem(last=False)
                 self.raw_bytes -= removed
             self.raw_requests[scope] = (now + RAW_TTL_SECONDS, size, entries)
@@ -241,7 +241,15 @@ def make_handler(state: ProxyState):
             self._forward_raw("GET", None)
 
         def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
+            raw_len = self.headers.get("Content-Length", "0")
+            try:
+                length = int(str(raw_len).strip())
+            except (TypeError, ValueError):
+                self._send_json(400, {"error": "invalid Content-Length"})
+                return
+            if length < 0:
+                self._send_json(400, {"error": "invalid Content-Length"})
+                return
             raw_body = self.rfile.read(length) if length > 0 else b""
             if self.path == "/fn-proxy/apex-verify":
                 self._handle_apex_verify(raw_body)

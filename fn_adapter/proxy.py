@@ -4,10 +4,23 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import functools
 import hashlib
 import json
+import math
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", flags=re.S | re.I)
+_TRAILING_COMMA_RE = re.compile(r'("(?:[^"\\]|\\.)*"|[0-9el}\]])(?:\s*,\s*(?=[}\]]))?')
+
+
+def _is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 @dataclasses.dataclass
@@ -114,22 +127,17 @@ def compact_tool_content(
 
 def detect_tool_loop(messages: List[Dict[str, Any]], threshold: int = 2) -> Tuple[bool, str]:
     """Detect consecutive completed calls with the same arguments and result."""
-    if threshold < 2:
+    if threshold < 2 or not messages:
         return False, ""
+    start = 0
+    for idx in range(len(messages) - 1, -1, -1):
+        if messages[idx].get("role") == "user":
+            start = idx + 1
+            break
     calls = []
-    results = {}
-    for turn, msg in enumerate(messages):
-        role = msg.get("role")
-        if role == "user":
-            calls.clear()
-            results.clear()
-        elif role == "tool" and msg.get("tool_call_id"):
-            call_id = msg["tool_call_id"]
-            output = msg.get("content")
-            results[call_id] = None if call_id in results or output is None else hashlib.sha256(
-                json.dumps(output, sort_keys=True, ensure_ascii=True).encode("ascii"),
-            ).digest()
-        if role != "assistant":
+    for turn in range(start, len(messages)):
+        msg = messages[turn]
+        if msg.get("role") != "assistant":
             continue
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function") or {}
@@ -144,15 +152,30 @@ def detect_tool_loop(messages: List[Dict[str, Any]], threshold: int = 2) -> Tupl
     if len(tail) < threshold:
         return False, ""
     turns, ids, signatures = zip(*tail)
+    if len(set(turns)) != threshold or len(set(ids)) != threshold or len(set(signatures)) != 1:
+        return False, ""
+    needed = set(ids)
+    results: Dict[Any, Any] = {}
+    for turn in range(start, len(messages)):
+        msg = messages[turn]
+        if msg.get("role") == "tool":
+            call_id = msg.get("tool_call_id")
+            if call_id and call_id in needed:
+                output = msg.get("content")
+                if call_id in results or output is None:
+                    results[call_id] = None
+                else:
+                    results[call_id] = hashlib.sha256(
+                        json.dumps(output, sort_keys=True, ensure_ascii=True).encode("ascii"),
+                    ).digest()
     outputs = [results.get(key) for key in ids]
-    if (len(set(turns)) == len(set(ids)) == threshold and len(set(signatures)) == 1
-            and None not in outputs and len(set(outputs)) == 1):
+    if None not in outputs and len(set(outputs)) == 1:
         return True, signatures[-1]
     return False, ""
 
 
-def _compact_messages(messages, cfg, tel, raw_store=None, retain_raw=None):
-    for m in messages:
+def _compact_messages(messages, cfg, tel, raw_store=None, retain_raw=None, *, copy_on_write=False):
+    for i, m in enumerate(messages):
         if m.get("role") == "tool" and isinstance(m.get("content"), str):
             new_text, saved, handle = compact_tool_content(
                 m["content"],
@@ -165,6 +188,9 @@ def _compact_messages(messages, cfg, tel, raw_store=None, retain_raw=None):
                     continue
                 if raw_store is not None:
                     raw_store[handle] = m["content"]
+                if copy_on_write:
+                    m = dict(m)
+                    messages[i] = m
                 m["content"] = new_text
                 tel.compacted_tool_messages += 1
                 tel.compacted_chars_saved += saved
@@ -218,8 +244,14 @@ def _apply_tool_request_policy(req, cfg, *, headers=None, raw_store=None, retain
                 out.setdefault(key, default)
 
     if cfg.enable_adaptive_superloop:
-        explicit_passes = out.get("loop_passes") if isinstance(out.get("loop_passes"), int) else None
-        explicit_scale = float(out["super_scale"]) if isinstance(out.get("super_scale"), (int, float)) else None
+        raw_passes = out.get("loop_passes")
+        raw_scale = out.get("super_scale")
+        explicit_passes = raw_passes if (_is_strict_int(raw_passes) and raw_passes >= 1) else None
+        explicit_scale = float(raw_scale) if _is_finite_number(raw_scale) else None
+        if raw_passes is not None and explicit_passes is None:
+            out.pop("loop_passes", None)
+        if raw_scale is not None and explicit_scale is None:
+            out.pop("super_scale", None)
         if cfg.adaptive_require_delegation and not delegated:
             fast_passes = explicit_passes if explicit_passes is not None else (
                 int(cfg.plain_default_loop_passes) if cfg.plain_default_loop_passes is not None else 1
@@ -256,22 +288,30 @@ def _apply_tool_request_policy(req, cfg, *, headers=None, raw_store=None, retain
 
     if cfg.mode != "a_harness":
         return out, tel
-    messages = copy.deepcopy(messages)
+    messages_copy = list(messages)
+    messages_changed = False
     if cfg.enable_tool_output_compaction:
-        _compact_messages(messages, cfg, tel, raw_store, retain_raw)
+        before_comp = tel.compacted_tool_messages
+        _compact_messages(messages_copy, cfg, tel, raw_store, retain_raw, copy_on_write=True)
+        messages_changed = tel.compacted_tool_messages != before_comp
     if cfg.enable_plan_nudge_system and cfg.plan_nudge_text:
-        if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
-            if cfg.plan_nudge_text not in messages[0]["content"]:
-                messages[0]["content"] = messages[0]["content"].rstrip() + "\n\n" + cfg.plan_nudge_text
+        if messages_copy and messages_copy[0].get("role") == "system" and isinstance(messages_copy[0].get("content"), str):
+            if cfg.plan_nudge_text not in messages_copy[0]["content"]:
+                m0 = dict(messages_copy[0])
+                m0["content"] = m0["content"].rstrip() + "\n\n" + cfg.plan_nudge_text
+                messages_copy[0] = m0
+                messages_changed = True
         else:
-            messages.insert(0, {"role": "system", "content": cfg.plan_nudge_text})
+            messages_copy.insert(0, {"role": "system", "content": cfg.plan_nudge_text})
+            messages_changed = True
 
     # Optional static bias for harness ablation.
     if cfg.static_logit_bias and "logit_bias" not in out:
         out["logit_bias"] = dict(cfg.static_logit_bias)
         tel.applied_static_bias = True
 
-    out["messages"] = messages
+    if messages_changed:
+        out["messages"] = messages_copy
     return out, tel
 
 
@@ -300,23 +340,102 @@ def _reject_constant(value):
     raise ValueError(value)
 
 
+_SIMPLE_SCHEMA_KEYS = frozenset({"type", "properties", "required", "additionalProperties"})
+_SIMPLE_TYPES = frozenset({"string", "integer", "number", "boolean", "null", "array", "object"})
+
+
+def _check_json_type(val: Any, tname: str) -> bool:
+    if tname == "string":
+        return isinstance(val, str)
+    if tname == "boolean":
+        return type(val) is bool
+    if tname == "null":
+        return val is None
+    if tname == "integer":
+        return (type(val) is int) or (type(val) is float and math.isfinite(val) and val.is_integer())
+    if tname == "number":
+        return isinstance(val, (int, float)) and not isinstance(val, bool)
+    if tname == "array":
+        return isinstance(val, list)
+    if tname == "object":
+        return isinstance(val, dict)
+    return False
+
+
+def _fast_simple_object_schema(obj: dict, schema: dict) -> Optional[bool]:
+    """Exact JSON Schema Draft 2020-12 fast path for flat object tool schemas; returns None to fall back."""
+    if not schema.keys() <= _SIMPLE_SCHEMA_KEYS:
+        return None
+    if "type" in schema and schema["type"] != "object":
+        return None
+    req = schema.get("required")
+    if req is not None:
+        if not isinstance(req, list) or not all(isinstance(k, str) for k in req):
+            return None
+    addl = schema.get("additionalProperties", True)
+    if type(addl) is not bool:
+        return None
+    props = schema.get("properties")
+    if props is not None:
+        if not isinstance(props, dict):
+            return None
+        for k, ps in props.items():
+            if not isinstance(k, str) or not isinstance(ps, dict):
+                return None
+            if len(ps) != 1 or "type" not in ps or ps["type"] not in _SIMPLE_TYPES:
+                return None
+    if req is not None:
+        for k in req:
+            if k not in obj:
+                return False
+    if props is not None:
+        if not addl:
+            for k in obj:
+                if k not in props:
+                    return False
+        for k, ps in props.items():
+            if k in obj and not _check_json_type(obj[k], ps["type"]):
+                return False
+    elif not addl and obj:
+        return False
+    return True
+
+
+@functools.lru_cache(maxsize=512)
+def _compiled_validator(schema_json: str):
+    try:
+        from jsonschema.validators import validator_for
+        from referencing import Registry
+
+        schema = json.loads(schema_json)
+        validator = validator_for(schema, default=None) if "$schema" in schema else validator_for(schema)
+        if validator is None:
+            return None
+        validator.check_schema(schema)
+        return validator(schema, registry=Registry())
+    except Exception:
+        return None
+
+
 def _matches_schema(obj, schema):
     if schema == {} or schema is True:
         return True
     if not isinstance(schema, dict):
         return False
+    if isinstance(obj, dict):
+        fast = _fast_simple_object_schema(obj, schema)
+        if fast is not None:
+            return fast
     try:
-        # A restricted schema requires a local validator. Never fetch external references.
-        from jsonschema.validators import validator_for
-        from referencing import Registry
-
-        validator = validator_for(schema, default=None) if "$schema" in schema else validator_for(schema)
-        if validator is None:
-            return False
-        validator.check_schema(schema)
-        return validator(schema, registry=Registry()).is_valid(obj)
+        key = json.dumps(schema, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+    compiled = _compiled_validator(key)
+    if compiled is None:
+        return False
+    try:
+        return compiled.is_valid(obj)
     except Exception:
-        # Invalid schemas, unresolved references and unavailable validators preserve the input.
         return False
 
 
@@ -328,11 +447,10 @@ def repair_arguments(args: str, schema=True) -> str:
     except (ValueError, RecursionError):
         pass
     s = args.strip()
-    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", s, flags=re.S | re.I)
+    fence = _FENCE_RE.fullmatch(s)
     candidate = fence.group(1).strip() if fence else s
     # Consume whole strings to protect quoted punctuation. Only a value can precede a trailing comma.
-    candidate = re.sub(r'("(?:[^"\\]|\\.)*"|[0-9el}\]])(?:\s*,\s*(?=[}\]]))?',
-                       r'\1', candidate)
+    candidate = _TRAILING_COMMA_RE.sub(r"\1", candidate)
     try:
         obj = json.loads(candidate, object_pairs_hook=_unique_keys, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
@@ -342,19 +460,24 @@ def repair_arguments(args: str, schema=True) -> str:
 
 def repair_tool_call_arguments(resp: Dict[str, Any], schemas: dict | None = None) -> Tuple[Dict[str, Any], int]:
     """Repair calls only when the upstream explicitly completed that choice's tool calls."""
-    out = copy.deepcopy(resp)
-    repaired = 0
-    for choice in out.get("choices") or []:
+    choices = resp.get("choices") or []
+    updates: List[Tuple[int, int, str]] = []
+    for c_idx, choice in enumerate(choices):
         if choice.get("finish_reason") != "tool_calls":
             continue
         msg = choice.get("message") or {}
-        for tc in msg.get("tool_calls") or []:
+        for t_idx, tc in enumerate(msg.get("tool_calls") or []):
             fn = tc.get("function") or {}
             args = fn.get("arguments")
             if not isinstance(args, str):
                 continue
             schema = True if schemas is None else schemas.get(fn.get("name"), False)
             fixed = repair_arguments(args, schema)
-            fn["arguments"] = fixed
-            repaired += int(args != fixed)
-    return out, repaired
+            if fixed != args:
+                updates.append((c_idx, t_idx, fixed))
+    if not updates:
+        return resp, 0
+    out = copy.deepcopy(resp)
+    for c_idx, t_idx, fixed in updates:
+        out["choices"][c_idx]["message"]["tool_calls"][t_idx]["function"]["arguments"] = fixed
+    return out, len(updates)

@@ -27,8 +27,6 @@ import json
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-import numpy as np
-
 _BUILTIN_NAMES: frozenset[str] = frozenset(dir(builtins)) | frozenset({
     "__name__", "__file__", "__doc__", "__package__", "__spec__", "__annotations__", "__builtins__",
 })
@@ -83,7 +81,7 @@ def last_turn_had_error(messages: Sequence[Mapping[str, Any]]) -> bool:
                 if res.get("passed") is False:
                     return True
                 ec = res.get("exit_code")
-                if isinstance(ec, int) and ec != 0:
+                if isinstance(ec, int) and not isinstance(ec, bool) and ec != 0:
                     return True
                 if res.get("error") or res.get("syntax_error"):
                     return True
@@ -349,13 +347,15 @@ def check_python_static_invariants(source: str, filename: str = "<edit>") -> dic
 
 
 def compute_caa_steering_vector(
-    win_residuals: np.ndarray,
-    fail_residuals: np.ndarray,
+    win_residuals: Any,
+    fail_residuals: Any,
 ) -> dict[str, Any]:
     """Compute Contrastive Activation Addition (CAA) steering vector from win vs fail R_post_47 states.
 
     Returns unit-normalized steering vector `[D]`, raw L2 norm, and projection separation metrics.
     """
+    import numpy as np
+
     w = np.asarray(win_residuals, dtype=np.float32)
     f = np.asarray(fail_residuals, dtype=np.float32)
     if w.ndim != 2 or f.ndim != 2 or w.shape[1] != f.shape[1] or w.shape[0] == 0 or f.shape[0] == 0:

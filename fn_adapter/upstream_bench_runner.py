@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import hashlib
@@ -28,8 +29,6 @@ import os
 from pathlib import Path
 import random
 import re
-import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -38,6 +37,7 @@ import urllib.request
 import zlib
 from typing import Any, Mapping, Sequence
 
+from ._fast_worker import run_in_worker
 from .cross_verify_plugin import extract_python_code_block, split_pytest_functions
 
 
@@ -107,23 +107,18 @@ def assemble_humaneval_program(prompt: str, response_text: str, entry_point: str
 
 def _run_python_script_isolated(script: str, *, prefix: str, timeout_s: float) -> tuple[bool, str]:
     with tempfile.TemporaryDirectory(prefix=prefix) as td:
-        fp = Path(td) / "eval_item.py"
-        fp.write_text(script, encoding="utf-8")
-        try:
-            proc = subprocess.run(
-                [sys.executable, str(fp)],
-                cwd=td,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            if proc.returncode == 0:
-                return True, ""
-            return False, ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-600:]
-        except subprocess.TimeoutExpired:
+        res = run_in_worker(
+            {"kind": "py_script", "cwd": td, "script": script, "filename": "eval_item.py"},
+            timeout_s=timeout_s,
+        )
+        status = res.get("status")
+        if status == "timeout":
             return False, f"TimeoutExpired ({timeout_s}s)"
-        except OSError as exc:
-            return False, str(exc)
+        if status == "crashed":
+            return False, f"WorkerCrashed (rc={res.get('rc', -1)})"
+        if status == "done" and res.get("rc") == 0:
+            return True, ""
+        return False, ((res.get("stdout") or "") + "\n" + (res.get("stderr") or res.get("error") or "")).strip()[-600:]
 
 
 def grade_humaneval_item(prompt: str, test_code: str, entry_point: str, response_text: str, *, timeout_s: float = 10.0) -> tuple[bool, str]:
@@ -141,13 +136,19 @@ def run_humaneval_generated_test(prompt: str, test_src: str, test_name: str, ent
 
 
 def _parse_canonical_aime_int(raw: str) -> str | None:
-    """Parse an exact canonical AIME integer in [0, 999]; reject fractions like '1/2' or non-integers."""
-    s = raw.strip().replace(",", "").replace("$", "").strip()
-    s = re.sub(r"^\\text\{(.*)\}$", r"\1", s).strip()
+    """Parse an exact canonical AIME integer in [0, 999]; reject fractions, decimals, commas, and non-integers."""
+    s = raw.strip().strip("*").strip("$").strip()
+    s = re.sub(r"^\\text\{(.*)\}$", r"\1", s).strip().strip("$").strip()
     if not re.fullmatch(r"\d{1,3}", s):
         return None
     val = int(s)
     return str(val) if 0 <= val <= 999 else None
+
+
+_AIME_PHRASE_RE = re.compile(
+    r"(?:final\s+answer|answer)\s*(?:is|:|=)\s*([^\s\n]+)(?=\s|$)(?![ \t]*/)",
+    flags=re.IGNORECASE,
+)
 
 
 def extract_aime_answer(text: str) -> str | None:
@@ -160,15 +161,23 @@ def extract_aime_answer(text: str) -> str | None:
         parsed = _parse_canonical_aime_int(cand)
         if parsed is not None:
             return parsed
-    m = re.findall(r"(?:final\s+answer|answer)\s*(?:is|:|=)\s*\*{0,2}\$?(\d{1,3})\$?\*{0,2}\b", clean, flags=re.IGNORECASE)
-    if m:
-        return str(int(m[-1]))
+    for tok in reversed(_AIME_PHRASE_RE.findall(clean)):
+        cleaned_tok = tok.strip("*$").rstrip(".,;!?").strip("*$")
+        parsed = _parse_canonical_aime_int(cleaned_tok)
+        if parsed is not None:
+            return parsed
     tail_lines = [ln.strip() for ln in clean[-200:].splitlines() if ln.strip()]
     for ln in reversed(tail_lines):
         parsed = _parse_canonical_aime_int(ln.rstrip("."))
         if parsed is not None:
             return parsed
     return None
+
+
+_MC_PHRASE_RE = re.compile(
+    r"(?:final\s+answer|answer|choice)\s*(?:is|:)\s*(\*{0,2})(\(?)([A-Da-d])(\)?)(\*{0,2})(?![/\-]\w)\b([^\n]*)",
+    flags=re.IGNORECASE,
+)
 
 
 def extract_mc_letter(text: str) -> str | None:
@@ -179,9 +188,12 @@ def extract_mc_letter(text: str) -> str | None:
     boxed = re.findall(r"\\boxed\{([A-Da-d])\}", clean)
     if boxed:
         return boxed[-1].upper()
-    m = re.findall(r"(?:answer|choice)\s*(?:is|:)\s*\*{0,2}\(?([A-D])\)?\*{0,2}\b", clean, flags=re.IGNORECASE)
-    if m:
-        return m[-1].upper()
+    for bold_l, lparen, letter, rparen, bold_r, trailing in reversed(_MC_PHRASE_RE.findall(clean)):
+        # Reject lowercase English article/word like "The answer is a complex number"
+        if letter.islower() and not (lparen and rparen) and not (bold_l and bold_r):
+            if trailing.lstrip() and trailing.lstrip()[0].isalnum():
+                continue
+        return letter.upper()
     m2 = re.findall(r"(?m)^\s*\(?([A-D])\)?[\.\s]*$", clean[-120:])
     return m2[-1].upper() if m2 else None
 
@@ -255,6 +267,8 @@ def _values_match(got: Any, expected: Any, *, rel_tol: float = 1e-6, abs_tol: fl
     """Compare functional return values with exact equality (and safe float tolerance for real numbers)."""
     if type(got) is bool or type(expected) is bool:
         return type(got) is type(expected) and got == expected
+    if type(expected) is int:
+        return type(got) is int and got == expected
     if isinstance(expected, float) and isinstance(got, (int, float)) and not isinstance(got, bool):
         return math.isfinite(got) and math.isfinite(expected) and math.isclose(float(got), expected, rel_tol=rel_tol, abs_tol=abs_tol)
     if isinstance(expected, list) and isinstance(got, (list, tuple)):
@@ -271,7 +285,7 @@ def grade_livecodebench_report(
     timeout_s: float = 6.0,
     stop_on_fail: bool = True,
 ) -> dict[str, Any]:
-    """Grade one LiveCodeBench submission with file-backed payloads and parent-side verification."""
+    """Grade one LiveCodeBench submission with persistent isolated worker and parent-side verification."""
     code = extract_python_code_block(strip_thinking(response_text))
     pub_tests, pub_ok = _decode_lcb_tests_checked(item.get("public_test_cases"))
     priv_tests, priv_ok = _decode_lcb_tests_checked(item.get("private_test_cases"))
@@ -294,124 +308,82 @@ def grade_livecodebench_report(
     pass_mask: list[bool] = [False] * len(tests)
     first_err = ""
     first_fail_case: dict[str, str] | None = None
+    code_key = hashlib.sha256(code.encode("utf-8")).hexdigest()[:16]
+
+    def _record_fail(idx: int, err: str, inp: str, exp_s: str, obs: str) -> bool:
+        nonlocal first_err, first_fail_case
+        if not first_err:
+            first_err = err
+            first_fail_case = {"index": str(idx), "input": inp[:600], "expected": exp_s[:400], "observed": obs[:400]}
+        return stop_on_fail
 
     with tempfile.TemporaryDirectory(prefix="lcb_") as td:
-        td_path = Path(td)
-        sol_path = td_path / "solution.py"
-        sol_path.write_text(code, encoding="utf-8")
-        driver_path = td_path / "_lcb_driver.py"
-        case_path = td_path / "_lcb_case.json"
-        result_path = td_path / "_lcb_result.json"
-        driver_written = False
-
         for idx, tc in enumerate(tests):
             inp = str(tc.get("input", ""))
             exp = str(tc.get("output", "")).strip()
             ttype = str(tc.get("testtype", "stdin")).lower()
             if ttype == "functional" and not func_name:
-                err = f"infra_error:missing_func_name on test {idx}"
                 if not first_err:
-                    first_err = err
+                    first_err = f"infra_error:missing_func_name on test {idx}"
                 if stop_on_fail:
                     break
                 continue
 
             if ttype == "functional":
-                if not driver_written:
-                    driver_path.write_text(
-                        "import json, sys, solution\n"
-                        "case = json.loads(open(sys.argv[1], 'r', encoding='utf-8').read())\n"
-                        "args = [json.loads(line) for line in case['input'].splitlines() if line.strip()]\n"
-                        "fn_name = case['func_name']\n"
-                        "fn = getattr(solution, fn_name, None)\n"
-                        "if fn is None and hasattr(solution, 'Solution'):\n"
-                        "    fn = getattr(solution.Solution(), fn_name)\n"
-                        "if fn is None:\n"
-                        "    raise AttributeError(f'missing function {fn_name!r}')\n"
-                        "out = fn(*args)\n"
-                        "with open(sys.argv[2], 'w', encoding='utf-8') as f:\n"
-                        "    json.dump({'ok': True, 'value': out}, f)\n",
-                        encoding="utf-8",
-                    )
-                    driver_written = True
-                if result_path.exists():
-                    result_path.unlink()
-                case_path.write_text(
-                    json.dumps({"input": inp, "func_name": func_name}, ensure_ascii=False),
-                    encoding="utf-8",
+                res = run_in_worker(
+                    {"kind": "lcb_functional", "cwd": td, "code": code, "code_key": code_key, "func_name": func_name, "input": inp},
+                    timeout_s=timeout_s,
                 )
-                cmd = [sys.executable, str(driver_path), str(case_path), str(result_path)]
-                stdin_data = None
             else:
-                cmd = [sys.executable, str(sol_path)]
-                stdin_data = inp
+                res = run_in_worker(
+                    {"kind": "lcb_stdin", "cwd": td, "code": code, "code_key": code_key, "stdin": inp, "filename": "solution.py"},
+                    timeout_s=timeout_s,
+                )
 
-            try:
-                proc = subprocess.run(cmd, input=stdin_data, cwd=td, capture_output=True, text=True, timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                err = f"timeout on test {idx}"
-                if not first_err:
-                    first_err = err
-                    first_fail_case = {"index": str(idx), "input": inp[:600], "expected": exp[:400], "observed": err}
-                if stop_on_fail:
+            status = res.get("status")
+            if status == "timeout":
+                if _record_fail(idx, f"timeout on test {idx}", inp, exp, f"timeout on test {idx}"):
                     break
                 continue
-            except OSError as exc:
-                err = str(exc)
-                if not first_err:
-                    first_err = err
-                    first_fail_case = {"index": str(idx), "input": inp[:600], "expected": exp[:400], "observed": err}
-                if stop_on_fail:
+            if status == "no_result_file" or (status == "crashed" and ttype == "functional"):
+                if _record_fail(idx, f"no_result_file on test {idx} (possible early exit)", inp, exp, f"no_result_file on test {idx} (possible early exit)"):
+                    break
+                continue
+            if status == "crashed":
+                rc = res.get("rc", -1)
+                if _record_fail(idx, f"rc={rc} on test {idx}: worker crashed", inp, exp, f"rc={rc}"):
                     break
                 continue
 
-            if proc.returncode != 0:
-                err = f"rc={proc.returncode} on test {idx}: {(proc.stderr or proc.stdout)[-300:]}"
-                if not first_err:
-                    first_err = err
-                    first_fail_case = {"index": str(idx), "input": inp[:600], "expected": exp[:400], "observed": err}
-                if stop_on_fail:
+            rc = int(res.get("rc", 1))
+            if rc != 0:
+                tail = (res.get("stderr") or res.get("stdout") or res.get("error") or "")[-300:]
+                err = f"rc={rc} on test {idx}: {tail}"
+                if _record_fail(idx, err, inp, exp, err):
                     break
                 continue
 
             if ttype == "functional":
-                if not result_path.exists():
-                    err = f"no_result_file on test {idx} (possible early exit)"
-                    if not first_err:
-                        first_err = err
-                        first_fail_case = {"index": str(idx), "input": inp[:600], "expected": exp[:400], "observed": err}
-                    if stop_on_fail:
-                        break
-                    continue
                 try:
-                    res_obj = json.loads(result_path.read_text(encoding="utf-8"))
+                    res_obj = json.loads(res["result_json"])
                     expected_val = json.loads(exp)
                 except Exception as exc:
                     err = f"result_parse_error on test {idx}: {exc}"
-                    if not first_err:
-                        first_err = err
-                        first_fail_case = {"index": str(idx), "input": inp[:600], "expected": exp[:400], "observed": err}
-                    if stop_on_fail:
+                    if _record_fail(idx, err, inp, exp, err):
                         break
                     continue
                 if not (res_obj.get("ok") is True and _values_match(res_obj.get("value"), expected_val)):
                     got_repr = repr(res_obj.get("value"))[:120]
                     err = f"mismatch on test {idx}: got={got_repr} want={repr(expected_val)[:120]}"
-                    if not first_err:
-                        first_err = err
-                        first_fail_case = {"index": str(idx), "input": inp[:600], "expected": exp[:400], "observed": got_repr}
-                    if stop_on_fail:
+                    if _record_fail(idx, err, inp, exp, got_repr):
                         break
                     continue
             else:
-                got = "\n".join(ln.rstrip() for ln in (proc.stdout or "").strip().splitlines())
+                got = "\n".join(ln.rstrip() for ln in (res.get("stdout") or "").strip().splitlines())
                 want = "\n".join(ln.rstrip() for ln in exp.splitlines())
                 if got != want and not _float_tokens_match(got, want):
                     err = f"mismatch on test {idx}: got={got[:120]!r} want={want[:120]!r}"
-                    if not first_err:
-                        first_err = err
-                        first_fail_case = {"index": str(idx), "input": inp[:600], "expected": want[:400], "observed": got[:400]}
-                    if stop_on_fail:
+                    if _record_fail(idx, err, inp, want, got):
                         break
                     continue
             pass_mask[idx] = True
@@ -894,26 +866,28 @@ def run_single_item_apex_coding(
                 if edge_inputs:
                     outputs_by_cand: dict[str, list[str | None]] = {}
                     for nm, _, c_code in unique_tied:
+                        ckey = hashlib.sha256(c_code.encode("utf-8")).hexdigest()[:16]
                         res_list: list[str | None] = []
                         with tempfile.TemporaryDirectory(prefix="lcb_edge_") as td:
-                            sp = Path(td) / "sol.py"
-                            sp.write_text(c_code, encoding="utf-8")
                             for einp in edge_inputs:
-                                try:
-                                    pr = subprocess.run(
-                                        [sys.executable, str(sp)], input=einp, cwd=td,
-                                        capture_output=True, text=True, timeout=4.0,
-                                    )
-                                    res_list.append(pr.stdout.strip() if pr.returncode == 0 else None)
-                                except Exception:
-                                    res_list.append(None)
+                                pr = run_in_worker(
+                                    {"kind": "lcb_stdin", "cwd": td, "code": c_code, "code_key": ckey, "stdin": einp, "filename": "sol.py"},
+                                    timeout_s=4.0,
+                                )
+                                res_list.append(
+                                    (pr.get("stdout") or "").strip()
+                                    if pr.get("status") == "done" and pr.get("rc") == 0
+                                    else None
+                                )
                         outputs_by_cand[nm] = res_list
                     for k_i in range(len(edge_inputs)):
                         vals = [outputs_by_cand[nm][k_i] for nm, _, _ in unique_tied if outputs_by_cand[nm][k_i] is not None]
                         if not vals:
                             continue
-                        best_val = max(set(vals), key=vals.count)
-                        if vals.count(best_val) >= 2:
+                        mc = Counter(vals).most_common(2)
+                        best_val, best_cnt = mc[0]
+                        is_unique_majority = best_cnt >= 2 and (len(mc) == 1 or best_cnt > mc[1][1])
+                        if is_unique_majority:
                             for nm, _, _ in unique_tied:
                                 if outputs_by_cand[nm][k_i] == best_val:
                                     scores[nm] += 1

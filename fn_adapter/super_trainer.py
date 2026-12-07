@@ -13,6 +13,7 @@ Implements the verified v2.0 training contracts:
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
@@ -94,7 +95,9 @@ def build_failure_recovery_rft_dataset(
         for tr in ordered:
             if kept >= max_per_task:
                 break
-            digest = hashlib.sha256(repr((tr.task_id, tr.messages)).encode("utf-8")).hexdigest()
+            digest = hashlib.sha256(
+                json.dumps({"task_id": tr.task_id, "messages": tr.messages}, sort_keys=True, ensure_ascii=True, default=str).encode("utf-8")
+            ).hexdigest()
             if digest in seen_hashes:
                 continue
             seen_hashes.add(digest)
@@ -254,11 +257,11 @@ def measure_frozen_module_drift(
     recall_drop_pp = float((base_long_recall - cand_long_recall) * 100.0)
 
     failures: list[str] = []
-    if mean_jaccard < min_expert_jaccard:
+    if not math.isfinite(mean_jaccard) or mean_jaccard < min_expert_jaccard:
         failures.append(f"expert top-k overlap {mean_jaccard:.3f} < {min_expert_jaccard}")
-    if gate_shift > max_gate_l1_shift:
+    if not math.isfinite(gate_shift) or gate_shift > max_gate_l1_shift:
         failures.append(f"shared_expert_gate L1 shift {gate_shift:.3f} > {max_gate_l1_shift}")
-    if recall_drop_pp > max_long_recall_drop_pp:
+    if not math.isfinite(recall_drop_pp) or recall_drop_pp > max_long_recall_drop_pp:
         failures.append(f"long-context recall drop {recall_drop_pp:.2f}pp > {max_long_recall_drop_pp}pp")
     return {
         "expert_topk_jaccard": round(mean_jaccard, 4),

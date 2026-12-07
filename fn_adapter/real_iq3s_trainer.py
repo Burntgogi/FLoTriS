@@ -230,49 +230,6 @@ def load_gguf_tensors(
     return out
 
 
-def load_strata_dense_tensors(pack_dir: Path, names: Sequence[str]) -> dict[str, torch.Tensor]:
-    """Load exact F32 (kind=2) / BF16 (kind=4) tensors from Strata `packs/iq3_s/dense.bin` + `index.txt`."""
-    idx_path = pack_dir / "index.txt"
-    dense_path = pack_dir / "dense.bin"
-    want = set(names)
-    meta: dict[str, tuple[int, int, int, int, int]] = {}
-    for line in idx_path.read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if len(parts) < 10:
-            continue
-        name = parts[0]
-        if name not in want:
-            continue
-        kind = int(parts[2])
-        offset = int(parts[3])
-        size = int(parts[4])
-        ne0 = int(parts[7])
-        ne1 = int(parts[8])
-        meta[name] = (kind, offset, size, ne0, ne1)
-    missing = want - set(meta)
-    if missing:
-        raise KeyError(f"missing dense.bin tensors: {sorted(missing)}")
-
-    out: dict[str, torch.Tensor] = {}
-    with dense_path.open("rb") as f:
-        for name in names:
-            kind, offset, size, ne0, ne1 = meta[name]
-            f.seek(offset)
-            raw = f.read(size)
-            if len(raw) != size:
-                raise IOError(f"short read for {name}")
-            shape = (ne1, ne0) if ne1 > 0 else (ne0,)
-            if kind == 2:  # F32
-                arr = np.frombuffer(raw, dtype=np.float32).reshape(shape).copy()
-                out[name] = torch.from_numpy(arr)
-            elif kind == 4:  # BF16
-                u16 = torch.from_numpy(np.frombuffer(raw, dtype=np.uint16).reshape(shape).copy())
-                out[name] = u16.view(torch.bfloat16).float()
-            else:
-                raise ValueError(f"unexpected dense.bin kind={kind} for {name}")
-    return out
-
-
 def strata_gr_read(
     R: torch.Tensor,
     w_norm: torch.Tensor,
@@ -530,37 +487,3 @@ def chunked_vocab_contrastive_margin_loss(
     kl = kl_sum.mean()
     total = neg_hinge + kl_weight * kl
     return total, {"neg_hinge": float(neg_hinge.detach().item()), "kl_loss": float(kl.detach().item()), "n_tokens": int(n_tok)}
-
-
-def load_tap_record(
-    tap_dir: Path,
-    layers: Sequence[int],
-    *,
-    full_layers: Sequence[int] = (47,),
-    attn_out_layers: Sequence[int] = (),
-) -> dict[str, Any]:
-    """Load one Strata `STRATA_SUPER_TAP_DIR` trajectory dump (F32 FFN taps + optional F16 Attention taps)."""
-    r_path = tap_dir / "R_post_47.f32"
-    n_embd, hc, k_ff, k_qw = 2560, 4, 640, 6144
-    R_post = np.fromfile(r_path, dtype=np.float32).reshape(-1, hc * n_embd)
-    T = R_post.shape[0]
-    full_set = set(full_layers)
-    attn_set = set(attn_out_layers)
-    layer_taps: dict[int, dict[str, np.ndarray]] = {}
-    for l in sorted(set(layers) | attn_set):
-        rec: dict[str, np.ndarray] = {}
-        if l in layers:
-            rec["sgate_base"] = np.fromfile(tap_dir / f"L{l}_sgate.f32", dtype=np.float32).reshape(T, k_ff)
-            rec["sup_base"] = np.fromfile(tap_dir / f"L{l}_sup.f32", dtype=np.float32).reshape(T, k_ff)
-            rec["sg"] = np.fromfile(tap_dir / f"L{l}_sg.f32", dtype=np.float32).reshape(T)
-            rec["inj"] = np.fromfile(tap_dir / f"L{l}_inj.f32", dtype=np.float32).reshape(T, hc)
-        if l in full_set:
-            rec["x_ffn"] = np.fromfile(tap_dir / f"L{l}_x_ffn.f32", dtype=np.float32).reshape(T, n_embd)
-        if l in attn_set:
-            ah_path = tap_dir / f"L{l}_attn_h.f16"
-            ai_path = tap_dir / f"L{l}_attn_inj.f32"
-            if ah_path.exists() and ai_path.exists():
-                rec["attn_h"] = np.fromfile(ah_path, dtype=np.float16).reshape(T, k_qw)
-                rec["attn_inj"] = np.fromfile(ai_path, dtype=np.float32).reshape(T, hc)
-        layer_taps[l] = rec
-    return {"n_tokens": T, "R_post_47": R_post, "layers": layer_taps}

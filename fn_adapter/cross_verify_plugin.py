@@ -31,6 +31,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from ._fast_worker import run_in_worker
 from .bench_realistic import PUBLIC, RealisticTask, _run_real_pytest, _source
 
 SPEC_TEST_GEN_PROMPT = """You are an independent QA engineer writing edge-case pytest tests strictly from `docs/spec.md`.
@@ -104,25 +105,31 @@ def extract_python_code_block(text: str) -> str:
 def split_pytest_functions(test_source: str) -> list[tuple[str, str]]:
     """Parse a generated pytest module into isolated `(test_name, standalone_module_source)` pairs.
 
-    Preserves all top-level imports, constants, and helper functions/classes while isolating each `def test_*`.
-    If the tail of `test_source` was truncated mid-function, progressively trims trailing lines to rescue
-    all complete leading `def test_*` functions.
+    Preserves all top-level imports, constants, decorators, and helper functions/classes while isolating
+    each `def test_*`. Progressively trims truncated tails in O(syntax_errors) passes.
     """
     tree = None
     lines = test_source.splitlines(keepends=True)
-    for cut in range(len(lines), 0, -1):
+    cut = len(lines)
+    while cut > 0:
         candidate = "".join(lines[:cut])
         try:
             tree = ast.parse(candidate)
             lines = lines[:cut]
             break
-        except SyntaxError:
-            continue
+        except SyntaxError as exc:
+            lineno = getattr(exc, "lineno", None)
+            if isinstance(lineno, int) and 1 <= lineno < cut:
+                cut = lineno - 1
+            else:
+                cut -= 1
     if tree is None:
         return []
 
     def _seg(node: ast.AST) -> str:
-        s = getattr(node, "lineno", 1) - 1
+        decs = getattr(node, "decorator_list", ())
+        start_line = min([getattr(node, "lineno", 1), *(getattr(d, "lineno", 1) for d in decs)])
+        s = max(0, start_line - 1)
         e = getattr(node, "end_lineno", s + 1)
         return "".join(lines[s:e])
 
@@ -168,38 +175,8 @@ def run_single_generated_test(
     *,
     timeout_s: float = 4.0,
 ) -> bool:
-    """Execute one generated pytest test file in a clean isolated temp dir."""
-    with tempfile.TemporaryDirectory(prefix="xverify_") as td:
-        root = Path(td)
-        for rel, content in source_files.items():
-            p = root / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content, encoding="utf-8")
-        tfile = root / "tests" / "test_generated_spec.py"
-        tfile.parent.mkdir(parents=True, exist_ok=True)
-        tfile.write_text(test_source, encoding="utf-8")
-        import os
-        src_dir = str(root / "src")
-        env = {
-            key: os.environ[key]
-            for key in ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "TMPDIR", "LANG", "APPDATA", "USERPROFILE")
-            if key in os.environ
-        }
-        orig_pp = os.environ.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{root}" + (f"{os.pathsep}{orig_pp}" if orig_pp else "")
-        env["PYTHONUTF8"] = "1"
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q", str(tfile)],
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            return proc.returncode == 0
-        except (subprocess.TimeoutExpired, OSError):
-            return False
+    """Execute one generated pytest test file in a clean isolated worker."""
+    return run_single_generated_test_detailed(source_files, "test_generated", test_source, timeout_s=timeout_s).passed
 
 
 @dataclass(frozen=True)
@@ -337,17 +314,7 @@ def select_by_cross_verification(
     return CrossVerifyDecision("A", "A_retained_anchor", len(tests), valid, pass_a, pass_b, agree)
 
 
-def generate_spec_tests_via_http(
-    task: RealisticTask,
-    *,
-    base_url: str,
-    model: str,
-    api_key: str = "",
-    seed: int = 42,
-    temperature: float = 0.0,
-    loop_passes: int = 2,
-) -> str:
-    """Synthesize independent edge-case pytest tests strictly from docs/spec.md + initial skeleton + test_public.py."""
+def _build_task_spec_user_msg(task: RealisticTask) -> str:
     spec = task.files.get("docs/spec.md", "")
     pub = task.files.get(PUBLIC, "")
     skels = "\n\n".join(
@@ -355,41 +322,12 @@ def generate_spec_tests_via_http(
         for path, content in sorted(task.files.items())
         if path.startswith("src/") and path.endswith(".py")
     )
-    user_msg = (
+    return (
         f"## Task Prompt\n{task.prompt}\n\n"
         f"## docs/spec.md\n{spec}\n\n"
         f"## Initial Source Skeletons (pre-edit)\n{skels}\n\n"
         f"## Existing {PUBLIC}\n```python\n{pub}\n```\n"
     )
-    body = {
-        "model": model,
-        "temperature": float(temperature),
-        "top_p": 1.0,
-        "seed": seed,
-        "max_tokens": 3072,
-        "stream": False,
-        "loop_passes": int(loop_passes),
-        "super_scale": 0.0,
-        "experimental_speed_projection": False,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "messages": [
-            {"role": "system", "content": SPEC_TEST_GEN_PROMPT},
-            {"role": "user", "content": user_msg},
-        ],
-    }
-    hdr = {"Content-Type": "application/json"}
-    if api_key:
-        hdr["Authorization"] = f"Bearer {api_key}"
-    req = urllib.request.Request(
-        f"{base_url.rstrip('/')}/v1/chat/completions",
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers=hdr,
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=180) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    content = str((data["choices"][0].get("message") or {}).get("content") or "")
-    return extract_python_code_block(content)
 
 
 def _post_chat_completion(
@@ -413,6 +351,55 @@ def _post_chat_completion(
     return str((data["choices"][0].get("message") or {}).get("content") or "")
 
 
+def _generate_tests_http(
+    system_prompt: str,
+    user_msg: str,
+    *,
+    base_url: str,
+    model: str,
+    api_key: str,
+    seed: int,
+    temperature: float,
+    loop_passes: int,
+    max_tokens: int,
+) -> str:
+    body = {
+        "model": model,
+        "temperature": float(temperature),
+        "top_p": 1.0,
+        "seed": seed,
+        "max_tokens": max_tokens,
+        "stream": False,
+        "loop_passes": int(loop_passes),
+        "super_scale": 0.0,
+        "experimental_speed_projection": False,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_msg},
+        ],
+    }
+    return extract_python_code_block(_post_chat_completion(base_url=base_url, api_key=api_key, body=body))
+
+
+def generate_spec_tests_via_http(
+    task: RealisticTask,
+    *,
+    base_url: str,
+    model: str,
+    api_key: str = "",
+    seed: int = 42,
+    temperature: float = 0.0,
+    loop_passes: int = 2,
+) -> str:
+    """Synthesize independent edge-case pytest tests strictly from docs/spec.md + initial skeleton + test_public.py."""
+    return _generate_tests_http(
+        SPEC_TEST_GEN_PROMPT, _build_task_spec_user_msg(task),
+        base_url=base_url, model=model, api_key=api_key, seed=seed,
+        temperature=temperature, loop_passes=loop_passes, max_tokens=3072,
+    )
+
+
 @dataclass(frozen=True)
 class TestOutcome:
     __test__ = False
@@ -429,7 +416,7 @@ def run_single_generated_test_detailed(
     *,
     timeout_s: float = 4.0,
 ) -> TestOutcome:
-    """Execute one isolated pytest test function and capture concise traceback on failure."""
+    """Execute one isolated pytest test function in a persistent worker and capture concise traceback on failure."""
     with tempfile.TemporaryDirectory(prefix="xverify_") as td:
         root = Path(td)
         for rel, content in source_files.items():
@@ -439,31 +426,24 @@ def run_single_generated_test_detailed(
         tfile = root / "tests" / "test_generated_spec.py"
         tfile.parent.mkdir(parents=True, exist_ok=True)
         tfile.write_text(test_source, encoding="utf-8")
-        src_dir = str(root / "src")
-        env = {
-            key: os.environ[key]
-            for key in ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "TMPDIR", "LANG", "APPDATA", "USERPROFILE")
-            if key in os.environ
-        }
-        orig_pp = os.environ.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{root}" + (f"{os.pathsep}{orig_pp}" if orig_pp else "")
-        env["PYTHONUTF8"] = "1"
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q", "--tb=short", str(tfile)],
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            ok = proc.returncode == 0
-            tb = "" if ok else ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-1400:]
-            return TestOutcome(test_name, ok, tb, test_source)
-        except subprocess.TimeoutExpired:
+        res = run_in_worker(
+            {
+                "kind": "pytest_unit",
+                "cwd": str(root),
+                "extra_path": [str(root / "src"), str(root)],
+                "test_file": str(tfile),
+                "test_source": test_source,
+            },
+            timeout_s=timeout_s,
+        )
+        status = res.get("status")
+        if status == "timeout":
             return TestOutcome(test_name, False, f"TimeoutExpired ({timeout_s}s)", test_source)
-        except OSError as exc:
-            return TestOutcome(test_name, False, f"OSError: {exc}", test_source)
+        if status == "crashed":
+            return TestOutcome(test_name, False, f"OSError: worker crashed (rc={res.get('rc', -1)})", test_source)
+        ok = status == "done" and res.get("rc") == 0
+        tb = "" if ok else str(res.get("output") or res.get("error") or "")[-1400:]
+        return TestOutcome(test_name, ok, tb, test_source)
 
 
 def evaluate_tests_parallel(
@@ -496,36 +476,11 @@ def generate_metamorphic_tests_via_http(
     loop_passes: int = 2,
 ) -> str:
     """Synthesize metamorphic, postcondition, and small-N brute-force oracle pytest tests from docs/spec.md ONLY."""
-    spec = task.files.get("docs/spec.md", "")
-    pub = task.files.get(PUBLIC, "")
-    skels = "\n\n".join(
-        f"### {path}\n```python\n{content}\n```"
-        for path, content in sorted(task.files.items())
-        if path.startswith("src/") and path.endswith(".py")
+    return _generate_tests_http(
+        METAMORPHIC_PROPERTY_TEST_PROMPT, _build_task_spec_user_msg(task),
+        base_url=base_url, model=model, api_key=api_key, seed=seed,
+        temperature=temperature, loop_passes=loop_passes, max_tokens=3584,
     )
-    user_msg = (
-        f"## Task Prompt\n{task.prompt}\n\n"
-        f"## docs/spec.md\n{spec}\n\n"
-        f"## Initial Source Skeletons (pre-edit)\n{skels}\n\n"
-        f"## Existing {PUBLIC}\n```python\n{pub}\n```\n"
-    )
-    body = {
-        "model": model,
-        "temperature": float(temperature),
-        "top_p": 1.0,
-        "seed": seed,
-        "max_tokens": 3584,
-        "stream": False,
-        "loop_passes": int(loop_passes),
-        "super_scale": 0.0,
-        "experimental_speed_projection": False,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "messages": [
-            {"role": "system", "content": METAMORPHIC_PROPERTY_TEST_PROMPT},
-            {"role": "user", "content": user_msg},
-        ],
-    }
-    return extract_python_code_block(_post_chat_completion(base_url=base_url, api_key=api_key, body=body))
 
 
 def build_candidate_unified_diff(
@@ -577,23 +532,11 @@ def generate_differential_tests_via_http(
         f"## Existing {PUBLIC}\n```python\n{pub}\n```\n\n"
         f"## Unified Diff Between Anonymous Candidates\n```diff\n{diff_txt}\n```\n"
     )
-    body = {
-        "model": model,
-        "temperature": float(temperature),
-        "top_p": 1.0,
-        "seed": seed,
-        "max_tokens": 3072,
-        "stream": False,
-        "loop_passes": int(loop_passes),
-        "super_scale": 0.0,
-        "experimental_speed_projection": False,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "messages": [
-            {"role": "system", "content": DIFFERENTIAL_TEST_GEN_PROMPT},
-            {"role": "user", "content": user_msg},
-        ],
-    }
-    return extract_python_code_block(_post_chat_completion(base_url=base_url, api_key=api_key, body=body))
+    return _generate_tests_http(
+        DIFFERENTIAL_TEST_GEN_PROMPT, user_msg,
+        base_url=base_url, model=model, api_key=api_key, seed=seed,
+        temperature=temperature, loop_passes=loop_passes, max_tokens=3072,
+    )
 
 
 def evaluate_pareto_cegis_acceptance(
@@ -622,6 +565,10 @@ def evaluate_pareto_cegis_acceptance(
 
 def parse_cegis_repair_response(text: str, allowed_paths: set[str] | frozenset[str]) -> dict[str, str] | None:
     """Parse CEGIS repair output (`NO_BUG`, JSON `{"files": {...}}`, or single-file ```python``` block)."""
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
+    elif "<think>" in text:
+        text = text.split("<think>", 1)[0]
     stripped = text.strip()
     if not stripped or re.fullmatch(r"`*NO_BUG`*", stripped, flags=re.IGNORECASE):
         return None
@@ -647,11 +594,12 @@ def parse_cegis_repair_response(text: str, allowed_paths: set[str] | frozenset[s
             if path not in allowed_paths or not isinstance(content, str) or not content.strip():
                 valid = False
                 break
-            try:
-                ast.parse(content, filename=path)
-            except SyntaxError:
-                valid = False
-                break
+            if path.endswith(".py"):
+                try:
+                    ast.parse(content, filename=path)
+                except SyntaxError:
+                    valid = False
+                    break
             out[path] = content if content.endswith("\n") else content + "\n"
         if valid and out:
             return out
@@ -662,6 +610,8 @@ def parse_cegis_repair_response(text: str, allowed_paths: set[str] | frozenset[s
         if py_blocks:
             code = max(py_blocks, key=len).strip() + "\n"
             only_path = next(iter(allowed_paths))
+            if not only_path.endswith(".py"):
+                return {only_path: code}
             try:
                 ast.parse(code, filename=only_path)
                 return {only_path: code}
