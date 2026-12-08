@@ -151,6 +151,10 @@ def _can_run_direct_pytest(test_src):
             mod = (node.module or "").split(".")[0]
             if mod in ("pytest", "unittest", "_pytest"):
                 return None
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if alias.name == "*" or bound in ("setup", "teardown") or bound.startswith(("setup_", "teardown_", "pytest_")):
+                    return None
         elif isinstance(node, ast.Name) and node.id in ("pytest", "pytestmark", "unittest"):
             return None
     names = []
@@ -462,15 +466,44 @@ class _PersistentWorker:
             payload = json.dumps(req, ensure_ascii=False).encode("utf-8")
             if len(payload) > _MAX_FRAME_BYTES:
                 return {"status": "error", "error": "request frame exceeds maximum size"}
-            try:
-                self._proc.stdin.write(struct.pack(">I", len(payload)) + payload)
-                self._proc.stdin.flush()
-            except OSError:
+            frame = struct.pack(">I", len(payload)) + payload
+
+            def _send_bounded(proc_stdin, rem: float) -> str:
+                err_box: list[BaseException] = []
+                def _do_write() -> None:
+                    try:
+                        proc_stdin.write(frame)
+                        proc_stdin.flush()
+                    except BaseException as exc:
+                        err_box.append(exc)
+                wt = threading.Thread(target=_do_write, daemon=True)
+                wt.start()
+                wt.join(timeout=max(0.001, rem))
+                if wt.is_alive():
+                    return "timeout"
+                if err_box:
+                    return "oserror" if isinstance(err_box[0], OSError) else "error"
+                return "ok"
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 self.close()
+                return {"status": "timeout"}
+            st = _send_bounded(self._proc.stdin, remaining)
+            if st == "timeout":
+                self.close()
+                return {"status": "timeout"}
+            if st != "ok":
+                self.close()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {"status": "timeout"}
                 self._start()
                 assert self._proc is not None and self._proc.stdin is not None
-                self._proc.stdin.write(struct.pack(">I", len(payload)) + payload)
-                self._proc.stdin.flush()
+                st2 = _send_bounded(self._proc.stdin, remaining)
+                if st2 != "ok":
+                    self.close()
+                    return {"status": "timeout" if st2 == "timeout" else "crashed", "rc": -1}
             self._jobs += 1
             remaining = deadline - time.monotonic()
             if remaining <= 0:
