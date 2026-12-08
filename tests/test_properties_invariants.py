@@ -465,3 +465,88 @@ def test_inv_measure_frozen_module_drift_fails_closed_on_nonfinite(bad_val: floa
     assert r1["passed"] is False
     r2 = measure_frozen_module_drift([[1, 2]], [[1, 2]], [0.5], [0.5], base_long_recall=0.9, cand_long_recall=bad_val)
     assert r2["passed"] is False
+
+
+# ---------------------------------------------------------------------------
+# 16. Post-audit regressions: Draft 2020-12 list types / invalid schemas /
+#     10**400 numeric guard / worker context isolation / pytest setup_function
+# ---------------------------------------------------------------------------
+
+def test_inv_proxy_fast_path_handles_union_types_invalid_schemas_and_huge_ints() -> None:
+    from fn_adapter.proxy import _is_finite_number, _matches_schema, repair_arguments
+
+    assert _is_finite_number(10**400) is False
+    # Valid Draft 2020-12 union type list must not raise TypeError and must repair trailing commas
+    union_schema = {"type": "object", "properties": {"v": {"type": ["integer", "null"]}}}
+    assert _matches_schema({"v": 2}, union_schema) is True
+    assert _matches_schema({"v": None}, union_schema) is True
+    assert _matches_schema({"v": "bad"}, union_schema) is False
+    assert repair_arguments('{"v": 2,}', union_schema) == '{"v": 2}'
+
+    # Invalid Draft 2020-12 schemas rejected by check_schema must return False (not accepted by fast path)
+    assert _matches_schema({"a": 1}, {"properties": None}) is False
+    assert _matches_schema({"a": 1}, {"required": None}) is False
+    assert _matches_schema({"a": 1}, {"required": ["a", "a"]}) is False
+
+
+def test_inv_fast_worker_isolates_decimal_context_across_pooled_jobs(tmp_path) -> None:
+    from fn_adapter._fast_worker import run_in_worker
+
+    r1 = run_in_worker(
+        {
+            "kind": "py_script",
+            "cwd": str(tmp_path),
+            "script": "import decimal\ndecimal.getcontext().prec = 9\nprint(decimal.getcontext().prec)\n",
+        },
+        timeout_s=10.0,
+    )
+    assert r1["rc"] == 0 and r1["stdout"].strip() == "9"
+
+    r2 = run_in_worker(
+        {
+            "kind": "py_script",
+            "cwd": str(tmp_path),
+            "script": "import decimal\nprint(decimal.getcontext().prec)\n",
+        },
+        timeout_s=10.0,
+    )
+    assert r2["rc"] == 0 and r2["stdout"].strip() == "28"
+
+
+def test_inv_fast_worker_pytest_respects_setup_function_hooks(tmp_path) -> None:
+    from fn_adapter._fast_worker import run_in_worker
+
+    test_src = (
+        "def setup_function(fn):\n"
+        "    raise RuntimeError('setup failure')\n\n"
+        "def test_example():\n"
+        "    assert True\n"
+    )
+    tfile = tmp_path / "test_setup_hook.py"
+    tfile.write_text(test_src, encoding="utf-8")
+    res = run_in_worker(
+        {
+            "kind": "pytest_unit",
+            "cwd": str(tmp_path),
+            "test_file": str(tfile),
+            "test_source": test_src,
+        },
+        timeout_s=15.0,
+    )
+    assert res["rc"] != 0
+
+
+def test_inv_cli_entrypoints_support_help() -> None:
+    import subprocess
+    import sys
+
+    for mod in (
+        "fn_adapter.train_iq3s_super_e2e",
+        "fn_adapter.grpo_exact_trainer",
+        "fn_adapter.apex_engine",
+        "fn_adapter.hikari_option_a_live",
+        "fn_adapter.hikari_looped_eval",
+    ):
+        proc = subprocess.run([sys.executable, "-m", mod, "--help"], capture_output=True, text=True, timeout=15)
+        assert proc.returncode == 0, f"{mod} --help failed: {proc.stderr}"
+        assert "usage:" in proc.stdout.lower(), f"{mod} --help produced no usage text"

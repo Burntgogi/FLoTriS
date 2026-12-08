@@ -28,22 +28,35 @@ Zero-Leakage, 2-Stage Adaptive Formal-Verification & Evolutionary Synthesis Pipe
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from .bench_hard_eval import HARD_AGENT_TASKS
 from .bench_realistic import PUBLIC, RealisticTask, _run_real_pytest, _source, grade_hidden
+from .bench_unseen_hard import UNSEEN_HARD_TASKS
 from .cross_verify_plugin import (
     CandidatePatch,
     PartialCheckpoint,
     TestOutcome,
     build_warm_handoff_task,
+    cegis_repair_patch_via_http,
     combine_split_test_suites,
     evaluate_pareto_cegis_acceptance,
     evaluate_tests_parallel,
+    extract_partial_workspace_from_trajectory,
+    generate_differential_tests_via_http,
+    generate_metamorphic_tests_via_http,
+    generate_spec_tests_via_http,
     select_best_partial_checkpoint,
     split_pytest_functions,
 )
+from .hikari_option_a_live import StrataHTTPBackend
+from .option_a_harness import Arm, run_option_a_arm
 
 
 @dataclass(frozen=True)
@@ -95,6 +108,103 @@ def _merge_warm_edits(
     orig_src = _source(orig_task.files)
     merged = {**checkpoint.edits, **warm_edits}
     return {k: v for k, v in merged.items() if k in orig_src and orig_src[k] != v}
+
+
+def run_candidate_episode(
+    task: RealisticTask,
+    *,
+    orig_task: RealisticTask | None = None,
+    base_checkpoint: PartialCheckpoint | None = None,
+    name: str,
+    base_url: str,
+    model: str,
+    api_key: str,
+    tokenizer_dir: Path,
+    strata_terminal_dir: Path,
+    pack_tokenizer_dir: Path,
+    super_scale: float,
+    temperature: float,
+    seed: int,
+) -> CandidateRunResult:
+    """Run one Option-A A_HARNESS_FEEDBACK episode capturing both committed edits and partial checkpoint."""
+    extra = {"loop_passes": 2, "loop_cd_omega": 0.0, "super_scale": float(super_scale)}
+    backend = StrataHTTPBackend(
+        base_url,
+        model,
+        tokenizer_dir=tokenizer_dir,
+        strata_terminal_dir=strata_terminal_dir,
+        pack_tokenizer_dir=pack_tokenizer_dir,
+        api_key=api_key,
+        temperature=temperature,
+        extra_body=extra,
+    )
+    captured: dict[str, Any] = {"edits": {}}
+    traj: dict[str, Any] = {}
+
+    def _capture_only(_t: RealisticTask, edits: Mapping[str, str]) -> bool:
+        captured["edits"] = dict(edits)
+        return True  # Defer hidden grading strictly until AFTER APEX commits one final patch!
+
+    t0 = time.monotonic()
+    res = run_option_a_arm(
+        task,
+        Arm.A_HARNESS_FEEDBACK,
+        backend,
+        seed=seed,
+        agent_options={},
+        run_pytest=_run_real_pytest,
+        hidden_grader=_capture_only,
+        enable_scratch_python=True,
+        trajectory_out=traj,
+    )
+    dt = time.monotonic() - t0
+    ref_task = orig_task or task
+    raw_edits = dict(captured["edits"])
+    if base_checkpoint is not None:
+        final_edits = _merge_warm_edits(ref_task, base_checkpoint, raw_edits)
+        public_ok = bool(res.selected_attempt is not None and res.policy_pass_at_1 and _verify_public_edits(ref_task, final_edits))
+    else:
+        final_edits = raw_edits
+        public_ok = bool(res.selected_attempt is not None and res.policy_pass_at_1 and final_edits)
+
+    ckpt = extract_partial_workspace_from_trajectory(task, name, traj.get("messages") or [])
+    if base_checkpoint is not None:
+        merged_ckpt_edits = _merge_warm_edits(ref_task, base_checkpoint, ckpt.edits)
+        ckpt_pub = ckpt.public_passed
+        if not ckpt.edits and base_checkpoint.edits:
+            ckpt_pub = base_checkpoint.public_passed
+        ckpt = PartialCheckpoint(
+            name=name,
+            edits=merged_ckpt_edits,
+            syntax_ok=ckpt.syntax_ok or (not ckpt.edits and base_checkpoint.syntax_ok),
+            public_passed=ckpt_pub,
+            changed_lines=ckpt.changed_lines or base_checkpoint.changed_lines,
+            last_test_output=ckpt.last_test_output or base_checkpoint.last_test_output,
+        )
+
+    # Auto-Salvage Invariant: if candidate exhausted max_turns/budget AFTER writing a syntax-valid workspace
+    # that ALREADY passes 100% of tests/test_public.py (never reaching finish()), salvage it cleanly!
+    salvaged = False
+    if not public_ok and ckpt.syntax_ok and ckpt.edits and _verify_public_edits(ref_task, ckpt.edits):
+        final_edits = dict(ckpt.edits)
+        public_ok = True
+        salvaged = True
+
+    patch = CandidatePatch(name=name, edits=final_edits, public_ok=public_ok)
+    meta = {
+        "name": name,
+        "public_ok": public_ok,
+        "salvaged_from_unsubmitted": salvaged,
+        "model_calls": res.model_calls,
+        "gen_tokens": res.usage.generated_tokens,
+        "wall_s": round(dt, 2),
+        "diff_sha256": res.diff_sha256,
+        "summary": res.public_summaries[-1] if res.public_summaries else "",
+        "partial_syntax_ok": ckpt.syntax_ok,
+        "partial_public_passed": ckpt.public_passed,
+        "partial_changed_lines": ckpt.changed_lines,
+    }
+    return CandidateRunResult(patch=patch, meta=meta, checkpoint=ckpt)
 
 
 def _eval_patch_against_tests(
@@ -481,3 +591,134 @@ def run_apex_task(
         "total_wall_s": round(time.monotonic() - t_start, 2),
         "candidates": [r.meta for r in all_runs],
     }
+
+
+def run_apex_suite(
+    suite_name: str,
+    tasks: Sequence[RealisticTask],
+    *,
+    base_url: str,
+    model: str,
+    api_key: str,
+    tokenizer_dir: Path,
+    strata_terminal_dir: Path,
+    pack_tokenizer_dir: Path,
+    out_dir: Path,
+    config: ApexConfig = ApexConfig(),
+) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows: list[dict[str, Any]] = []
+
+    def _run_cand(task_arg: RealisticTask, **kw: Any) -> CandidateRunResult:
+        return run_candidate_episode(
+            task_arg,
+            base_url=base_url,
+            model=model,
+            api_key=api_key,
+            tokenizer_dir=tokenizer_dir,
+            strata_terminal_dir=strata_terminal_dir,
+            pack_tokenizer_dir=pack_tokenizer_dir,
+            **kw,
+        )
+
+    for task in tasks:
+        rec = run_apex_task(
+            task,
+            config=config,
+            run_candidate=_run_cand,
+            gen_spec_tests=lambda t: generate_spec_tests_via_http(
+                t, base_url=base_url, model=model, api_key=api_key, seed=42, temperature=0.0
+            ),
+            gen_meta_tests=lambda t: generate_metamorphic_tests_via_http(
+                t, base_url=base_url, model=model, api_key=api_key, seed=101, temperature=0.35
+            ),
+            gen_diff_tests=lambda t, e1, e2: generate_differential_tests_via_http(
+                t, e1, e2, base_url=base_url, model=model, api_key=api_key, seed=77, temperature=0.0
+            ),
+            cegis_repair=lambda t, cur, fails: cegis_repair_patch_via_http(
+                t, cur, fails, base_url=base_url, model=model, api_key=api_key, seed=42, temperature=0.0
+            ),
+        )
+        rows.append(rec)
+        (out_dir / f"{suite_name}__{task.task_id}.json").write_text(
+            json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        print(
+            f"[APEX:{suite_name.upper():7s}] {task.task_id:24s} "
+            f"chosen={rec['chosen']:14s} PASS={int(rec['chosen_pass'])} "
+            f"oracle={int(rec['oracle_pass'])} valid={rec['valid_spec_tests']:2d} "
+            f"t={rec['total_wall_s']:5.1f}s path={' -> '.join(rec['stage_path'])}",
+            flush=True,
+        )
+
+    n = len(rows)
+    passed_n = sum(1 for r in rows if r["chosen_pass"])
+    early_exits = sum(1 for r in rows if any(s.startswith("early_exit:") for s in r["stage_path"]))
+    cegis_promos = sum(1 for r in rows if any(c.get("accepted") for c in r["cegis"]))
+    warm_rescues = sum(1 for r in rows if any(s.startswith("rescue:") for s in r["stage_path"]) and r["chosen_pass"])
+    diff_triggers = sum(1 for r in rows if r["differential"].get("differential_triggered"))
+    summary = {
+        "suite": suite_name,
+        "n": n,
+        "apex_passed": passed_n,
+        "apex_rate": round(passed_n / max(1, n), 4),
+        "oracle_union_passed": sum(1 for r in rows if r["oracle_pass"]),
+        "early_exits": early_exits,
+        "cegis_promotions": cegis_promos,
+        "warm_handoff_rescues": warm_rescues,
+        "differential_tiebreaks": diff_triggers,
+        "mean_wall_s": round(sum(r["total_wall_s"] for r in rows) / max(1, n), 2),
+        "rows": rows,
+    }
+    (out_dir / f"{suite_name}_apex_summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(
+        f"=== APEX {suite_name.upper()} SUMMARY ===",
+        json.dumps({k: v for k, v in summary.items() if k != "rows"}, indent=2),
+        flush=True,
+    )
+    return summary
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="APEX 2-Stage Adaptive CEGIS + Differential + Warm-Handoff Evaluator")
+    ap.add_argument("--base-url", default="http://127.0.0.1:18081")
+    ap.add_argument("--model", default="qwen3.8-flash-next-iq3_s-dual")
+    ap.add_argument("--tokenizer-dir", type=Path, required=True)
+    ap.add_argument("--strata-terminal-dir", type=Path, required=True)
+    ap.add_argument("--pack-tokenizer-dir", type=Path, required=True)
+    ap.add_argument("--suites", default="unseen6,hard10")
+    ap.add_argument("--tasks", default="", help="Optional comma-separated subset of task_ids")
+    ap.add_argument("--out", type=Path, required=True)
+    args = ap.parse_args()
+
+    api_key = os.environ.get("STRATA_API_KEY", "")
+    task_filter = {s.strip() for s in args.tasks.split(",") if s.strip()}
+    suites = [s.strip() for s in args.suites.split(",") if s.strip()]
+    overall = {}
+    if "unseen6" in suites:
+        tlist = [t for t in UNSEEN_HARD_TASKS if not task_filter or t.task_id in task_filter]
+        if tlist:
+            overall["unseen6"] = run_apex_suite(
+                "unseen6", tlist,
+                base_url=args.base_url, model=args.model, api_key=api_key,
+                tokenizer_dir=args.tokenizer_dir, strata_terminal_dir=args.strata_terminal_dir,
+                pack_tokenizer_dir=args.pack_tokenizer_dir, out_dir=args.out / "unseen6",
+            )
+    if "hard10" in suites:
+        tlist = [t for t in HARD_AGENT_TASKS if not task_filter or t.task_id in task_filter]
+        if tlist:
+            overall["hard10"] = run_apex_suite(
+                "hard10", tlist,
+                base_url=args.base_url, model=args.model, api_key=api_key,
+                tokenizer_dir=args.tokenizer_dir, strata_terminal_dir=args.strata_terminal_dir,
+                pack_tokenizer_dir=args.pack_tokenizer_dir, out_dir=args.out / "hard10",
+            )
+    (args.out / "overall_apex_summary.json").write_text(
+        json.dumps(overall, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -20,7 +20,12 @@ def _is_strict_int(value: Any) -> bool:
 
 
 def _is_finite_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 @dataclasses.dataclass
@@ -368,21 +373,23 @@ def _fast_simple_object_schema(obj: dict, schema: dict) -> Optional[bool]:
         return None
     if "type" in schema and schema["type"] != "object":
         return None
-    req = schema.get("required")
-    if req is not None:
-        if not isinstance(req, list) or not all(isinstance(k, str) for k in req):
+    req = None
+    if "required" in schema:
+        req = schema["required"]
+        if not isinstance(req, list) or not all(isinstance(k, str) for k in req) or len(set(req)) != len(req):
             return None
     addl = schema.get("additionalProperties", True)
     if type(addl) is not bool:
         return None
-    props = schema.get("properties")
-    if props is not None:
+    props = None
+    if "properties" in schema:
+        props = schema["properties"]
         if not isinstance(props, dict):
             return None
         for k, ps in props.items():
             if not isinstance(k, str) or not isinstance(ps, dict):
                 return None
-            if len(ps) != 1 or "type" not in ps or ps["type"] not in _SIMPLE_TYPES:
+            if len(ps) != 1 or "type" not in ps or not isinstance(ps["type"], str) or ps["type"] not in _SIMPLE_TYPES:
                 return None
     if req is not None:
         for k in req:

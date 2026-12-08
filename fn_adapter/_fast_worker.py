@@ -11,14 +11,18 @@ import atexit
 import json
 import os
 import queue
+import signal
 import struct
 import subprocess
 import sys
 import threading
+import time
 from typing import Any
 
+_MAX_FRAME_BYTES = 32 * 1024 * 1024
+
 _WORKER_CODE = r"""
-import ast, importlib, io, json, os, struct, sys, traceback, types
+import ast, builtins, contextvars, importlib, io, json, os, struct, sys, traceback, types, warnings
 
 proto_in = os.fdopen(os.dup(0), "rb", buffering=0)
 proto_out = os.fdopen(os.dup(1), "wb", buffering=0)
@@ -29,12 +33,44 @@ os.dup2(_dn_w, 1)
 os.close(_dn_r)
 os.close(_dn_w)
 
+_MAX_FRAME_BYTES = 32 * 1024 * 1024
 _BASE_CWD = os.getcwd()
 _BASE_PATH = list(sys.path)
+_BASE_ENV = dict(os.environ)
+_BASE_WARNINGS = list(warnings.filters)
 _BASE_RECLIMIT = sys.getrecursionlimit()
+_BASE_INT_MAX_DIGITS = sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+_BASE_BUILTINS = dict(builtins.__dict__)
 _BASE_MODULES = set(sys.modules.keys())
 _CODE_CACHE = {}
 _PYTEST_MOD = None
+_WORKER_DIRTY = False
+_DECIMAL_DEFAULTS = None
+
+
+def _snapshot_decimal_defaults():
+    global _DECIMAL_DEFAULTS
+    if _DECIMAL_DEFAULTS is None and "decimal" in sys.modules:
+        dec = sys.modules["decimal"]
+        dc = dec.DefaultContext
+        _DECIMAL_DEFAULTS = (dc.prec, dc.rounding, dc.Emin, dc.Emax, dc.capitals, dc.clamp, dict(dc.traps))
+
+
+def _restore_decimal_defaults():
+    if _DECIMAL_DEFAULTS is not None and "decimal" in sys.modules:
+        dec = sys.modules["decimal"]
+        prec, rounding, emin, emax, capitals, clamp, traps = _DECIMAL_DEFAULTS
+        dc = dec.DefaultContext
+        dc.prec = prec
+        dc.rounding = rounding
+        dc.Emin = emin
+        dc.Emax = emax
+        dc.capitals = capitals
+        dc.clamp = clamp
+        dc.clear_flags()
+        for k, v in traps.items():
+            dc.traps[k] = v
+        dec.setcontext(dc.copy())
 
 
 def _read_exact(n):
@@ -103,10 +139,28 @@ def _can_run_direct_pytest(test_src):
         tree = ast.parse(test_src)
     except SyntaxError:
         return None
+    # Any import/reference to pytest or unittest, any class, or any pytest setup/teardown hook
+    # must execute through real pytest.main to preserve exact collection, fixtures, skips, and hooks.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in ("pytest", "unittest", "_pytest"):
+                    return None
+        elif isinstance(node, ast.ImportFrom):
+            mod = (node.module or "").split(".")[0]
+            if mod in ("pytest", "unittest", "_pytest"):
+                return None
+        elif isinstance(node, ast.Name) and node.id in ("pytest", "pytestmark", "unittest"):
+            return None
     names = []
     for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+        if isinstance(node, ast.ClassDef):
             return None
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            nm = node.name
+            if nm in ("setup", "teardown") or nm.startswith(("setup_", "teardown_", "pytest_")):
+                return None
         if isinstance(node, ast.AsyncFunctionDef) and node.name.startswith("test_"):
             return None
         if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
@@ -252,15 +306,32 @@ def _run_job(req):
 
         return {"status": "error", "error": f"unknown kind: {kind}"}
     finally:
+        global _WORKER_DIRTY
         sys.stdin, sys.stdout, sys.stderr = orig_in, orig_out, orig_err
         sys.argv = orig_argv
         sys.path = orig_path
         sys.setrecursionlimit(_BASE_RECLIMIT)
+        if _BASE_INT_MAX_DIGITS is not None and hasattr(sys, "set_int_max_str_digits"):
+            try:
+                sys.set_int_max_str_digits(_BASE_INT_MAX_DIGITS)
+            except Exception:
+                pass
+        os.environ.clear()
+        os.environ.update(_BASE_ENV)
+        warnings.filters[:] = _BASE_WARNINGS
+        _restore_decimal_defaults()
         try:
             os.chdir(_BASE_CWD)
         except OSError:
             pass
         _cleanup_modules(pre_mods, roots)
+        if builtins.__dict__ != _BASE_BUILTINS:
+            _WORKER_DIRTY = True
+        elif "decimal" in sys.modules:
+            dc = sys.modules["decimal"].DefaultContext
+            if _DECIMAL_DEFAULTS is None:
+                if (dc.prec, dc.rounding, dc.Emin, dc.Emax, dc.capitals, dc.clamp) != (28, "ROUND_HALF_EVEN", -999999, 999999, 1, 0):
+                    _WORKER_DIRTY = True
 
 
 while True:
@@ -268,15 +339,24 @@ while True:
     if not hdr:
         break
     length = struct.unpack(">I", hdr)[0]
+    if length > _MAX_FRAME_BYTES:
+        break
     body = _read_exact(length)
     if body is None:
         break
+    _snapshot_decimal_defaults()
     try:
         req = json.loads(body.decode("utf-8"))
-        resp = _run_job(req)
+        # Run each job inside an isolated contextvars.Context so ContextVar-backed stdlib
+        # state (including decimal.getcontext()) cannot leak across pooled jobs.
+        resp = contextvars.Context().run(_run_job, req)
     except BaseException as exc:
         resp = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+    if _WORKER_DIRTY:
+        resp["_recycle"] = True
     _send(resp)
+    if _WORKER_DIRTY:
+        break
 """
 
 
@@ -297,13 +377,15 @@ class _PersistentWorker:
         env["PYTHONUTF8"] = "1"
         env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         self._q = queue.Queue(maxsize=1)
-        self._proc = subprocess.Popen(
-            [sys.executable, "-u", "-c", _WORKER_CODE],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-        )
+        popen_kw: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.DEVNULL,
+            "env": env,
+        }
+        if os.name != "nt":
+            popen_kw["start_new_session"] = True
+        self._proc = subprocess.Popen([sys.executable, "-u", "-c", _WORKER_CODE], **popen_kw)
         self._jobs = 0
         proc = self._proc
         q = self._q
@@ -317,6 +399,9 @@ class _PersistentWorker:
                         q.put(None)
                         return
                     n = struct.unpack(">I", hdr)[0]
+                    if n > _MAX_FRAME_BYTES:
+                        q.put(None)
+                        return
                     buf = bytearray()
                     while len(buf) < n:
                         chunk = proc.stdout.read(n - len(buf))
@@ -342,6 +427,22 @@ class _PersistentWorker:
                     proc.stdin.close()
             except Exception:
                 pass
+            if proc.poll() is None:
+                if os.name == "nt":
+                    try:
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=2.0,
+                        )
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except Exception:
+                        pass
             try:
                 proc.kill()
             except Exception:
@@ -353,11 +454,14 @@ class _PersistentWorker:
 
     def run(self, req: dict[str, Any], *, timeout_s: float) -> dict[str, Any]:
         with self._lock:
+            deadline = time.monotonic() + max(0.05, float(timeout_s))
             if self._proc is None or self._proc.poll() is not None or self._jobs >= self._max_jobs:
                 self.close()
                 self._start()
             assert self._proc is not None and self._proc.stdin is not None
             payload = json.dumps(req, ensure_ascii=False).encode("utf-8")
+            if len(payload) > _MAX_FRAME_BYTES:
+                return {"status": "error", "error": "request frame exceeds maximum size"}
             try:
                 self._proc.stdin.write(struct.pack(">I", len(payload)) + payload)
                 self._proc.stdin.flush()
@@ -368,8 +472,12 @@ class _PersistentWorker:
                 self._proc.stdin.write(struct.pack(">I", len(payload)) + payload)
                 self._proc.stdin.flush()
             self._jobs += 1
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.close()
+                return {"status": "timeout"}
             try:
-                resp = self._q.get(timeout=timeout_s)
+                resp = self._q.get(timeout=remaining)
             except queue.Empty:
                 self.close()
                 return {"status": "timeout"}
@@ -377,6 +485,8 @@ class _PersistentWorker:
                 rc = self._proc.poll() if self._proc is not None else -1
                 self.close()
                 return {"status": "crashed", "rc": rc if rc is not None else -1}
+            if resp.pop("_recycle", False):
+                self.close()
             return resp
 
 
