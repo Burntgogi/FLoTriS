@@ -375,7 +375,7 @@ class _PersistentWorker:
     def _start(self) -> None:
         env = {
             key: os.environ[key]
-            for key in ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP", "TMPDIR", "LANG", "APPDATA", "USERPROFILE")
+            for key in ("SYSTEMROOT", "WINDIR", "PATH", "PYTHONPATH", "TEMP", "TMP", "TMPDIR", "LANG", "APPDATA", "USERPROFILE")
             if key in os.environ
         }
         env["PYTHONUTF8"] = "1"

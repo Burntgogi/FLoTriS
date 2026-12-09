@@ -540,3 +540,28 @@ def test_p2_1_proxy_forwards_language_and_exposes_adapter_fields(tmp_path: Path,
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_fast_worker_preserves_pythonpath(tmp_path: Path, monkeypatch) -> None:
+    """Persistent isolated worker must forward parent PYTHONPATH so external pydeps (e.g. pytest) remain importable."""
+    import os
+    from fn_adapter import _fast_worker
+
+    dep_dir = tmp_path / "ext_pydeps"
+    dep_dir.mkdir()
+    (dep_dir / "_flotris_probe_dep.py").write_text("VALUE = 42\n", encoding="utf-8")
+    existing_pp = os.environ.get("PYTHONPATH", "")
+    monkeypatch.setenv("PYTHONPATH", str(dep_dir) + (os.pathsep + existing_pp if existing_pp else ""))
+    # Force a fresh worker so it spawns with the updated environment.
+    worker = _fast_worker._PersistentWorker()
+    try:
+        tfile = tmp_path / "test_probe.py"
+        tsrc = "import _flotris_probe_dep\ndef test_dep():\n    assert _flotris_probe_dep.VALUE == 42\n"
+        tfile.write_text(tsrc, encoding="utf-8")
+        res = worker.run(
+            {"kind": "pytest_unit", "cwd": str(tmp_path), "extra_path": [str(tmp_path)], "test_file": str(tfile), "test_source": tsrc},
+            timeout_s=10.0,
+        )
+        assert res.get("status") == "done" and res.get("rc") == 0, res
+    finally:
+        worker.close()
