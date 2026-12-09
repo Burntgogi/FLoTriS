@@ -32,6 +32,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from ._fast_worker import run_in_worker
+from .anti_hardcoding import REJECT_REASON as ANTI_HARDCODING_REJECT_REASON
+from .anti_hardcoding import AntiHardcodingVerdict, check_cegis_hardcoding_overfit
+from .backend_capabilities import BackendCapabilities, infer_backend_capabilities, sanitize_chat_payload
 from .bench_realistic import PUBLIC, RealisticTask, _run_real_pytest, _source
 
 SPEC_TEST_GEN_PROMPT = """You are an independent QA engineer writing edge-case pytest tests strictly from `docs/spec.md`.
@@ -91,8 +94,27 @@ Output format:
 """
 
 
+def _strip_think_segment(text: str) -> str:
+    """Drop `<think>...</think>` reasoning: keep the post-`</think>` answer, or (unclosed `<think>` from token
+    truncation) only the prefix before `<think>`. Same rule as `strip_thinking` / `extract_js_code_block`."""
+    if "</think>" in text:
+        return text.rsplit("</think>", 1)[1]
+    if "<think>" in text:
+        return text.split("<think>", 1)[0]
+    return text
+
+
+DEFAULT_CEGIS_MAX_TOKENS = 12288
+"""CEGIS repair token budget: thinking backends spend thousands of tokens in `<think>` before the code."""
+
+
 def extract_python_code_block(text: str) -> str:
-    """Extract ```python ... ``` block, gracefully handling unclosed fences from token truncation."""
+    """Extract ```python ... ``` block, gracefully handling unclosed fences from token truncation.
+
+    `<think>...</think>` reasoning is stripped FIRST so draft code fences inside the thinking segment are
+    never selected (and raw, fence-less answers never carry the reasoning prose into the parsed module).
+    """
+    text = _strip_think_segment(text or "")
     blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
     if blocks:
         return max(blocks, key=len).strip() + "\n"
@@ -336,8 +358,20 @@ def _post_chat_completion(
     api_key: str,
     body: Mapping[str, Any],
     timeout_s: float = 180.0,
+    caps: BackendCapabilities | None = None,
+    headers: Mapping[str, str] | None = None,
+    usage_sink: dict[str, int] | None = None,
 ) -> str:
-    hdr = {"Content-Type": "application/json"}
+    """POST a chat completion after stripping fields/headers the backend does not support.
+
+    `caps` defaults to inference from `body["model"]`; unknown model ids keep the legacy Qwen 3.8
+    Looped payload unchanged, while e.g. `Qwen4-35B-A3B` never receives `loop_passes`/`super_scale`.
+    When `usage_sink` is given, the OpenAI `usage` block (`prompt_tokens`, `completion_tokens`,
+    `total_tokens`) is accumulated into it and `llm_calls` is incremented.
+    """
+    caps = caps or infer_backend_capabilities(str(body.get("model") or ""))
+    body, extra_hdr = sanitize_chat_payload(body, caps, headers=headers)
+    hdr = {"Content-Type": "application/json", **extra_hdr}
     if api_key:
         hdr["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
@@ -348,7 +382,57 @@ def _post_chat_completion(
     )
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    return str((data["choices"][0].get("message") or {}).get("content") or "")
+    if usage_sink is not None:
+        accumulate_chat_usage(usage_sink, data.get("usage") if isinstance(data, Mapping) else None)
+    return _chat_completion_text(data, usage_sink=usage_sink)
+
+
+def _chat_completion_text(data: Any, *, usage_sink: dict[str, int] | None = None) -> str:
+    """Return the answer text of an OpenAI-style chat completion, never silently hiding truncation.
+
+    * `message.content` is the answer. When it is empty but the backend split reasoning into
+      `message.reasoning_content` (llama.cpp / vLLM reasoning parsers), the reasoning is returned wrapped as
+      an UNCLOSED `<think>` block, so every extractor's think-stripping yields "" (no reasoning prose is
+      ever parsed as code) while the caller still sees a well-formed string.
+    * `finish_reason == "length"` (the token budget ran out, typically inside `<think>`) is logged to
+      stderr and counted in `usage_sink["truncated_calls"]` instead of being swallowed.
+    """
+    choices = data.get("choices") if isinstance(data, Mapping) else None
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
+        return ""
+    choice = choices[0]
+    message = choice.get("message") if isinstance(choice.get("message"), Mapping) else {}
+    content = message.get("content")
+    content = content if isinstance(content, str) else ("" if content is None else str(content))
+    reasoning = message.get("reasoning_content")
+    reasoning = reasoning if isinstance(reasoning, str) else ""
+    finish = choice.get("finish_reason")
+    if finish == "length":
+        if usage_sink is not None:
+            usage_sink["truncated_calls"] = usage_sink.get("truncated_calls", 0) + 1
+        where = "inside reasoning (no answer content)" if (not content.strip() and reasoning) else "in the answer"
+        print(f"[fn_adapter] chat completion truncated (finish_reason=length) {where}; "
+              f"content_chars={len(content)} reasoning_chars={len(reasoning)}", file=sys.stderr)
+    if content.strip():
+        return content
+    if reasoning:
+        return f"<think>{reasoning}"
+    return content
+
+
+def accumulate_chat_usage(sink: dict[str, int], usage: Any) -> None:
+    """Add one OpenAI-style `usage` block to `sink` (missing / malformed counts are treated as 0)."""
+
+    def _n(key: str) -> int:
+        v = usage.get(key) if isinstance(usage, Mapping) else None
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else 0
+
+    prompt, completion = _n("prompt_tokens"), _n("completion_tokens")
+    total = _n("total_tokens") or (prompt + completion)
+    sink["prompt_tokens"] = sink.get("prompt_tokens", 0) + prompt
+    sink["completion_tokens"] = sink.get("completion_tokens", 0) + completion
+    sink["total_tokens"] = sink.get("total_tokens", 0) + total
+    sink["llm_calls"] = sink.get("llm_calls", 0) + 1
 
 
 def _generate_tests_http(
@@ -362,7 +446,9 @@ def _generate_tests_http(
     temperature: float,
     loop_passes: int,
     max_tokens: int,
+    caps: BackendCapabilities | None = None,
 ) -> str:
+    caps = caps or infer_backend_capabilities(model)
     body = {
         "model": model,
         "temperature": float(temperature),
@@ -379,7 +465,8 @@ def _generate_tests_http(
             {"role": "user", "content": user_msg},
         ],
     }
-    return extract_python_code_block(_post_chat_completion(base_url=base_url, api_key=api_key, body=body))
+    body, _ = sanitize_chat_payload(body, caps)
+    return extract_python_code_block(_post_chat_completion(base_url=base_url, api_key=api_key, body=body, caps=caps))
 
 
 def generate_spec_tests_via_http(
@@ -391,12 +478,13 @@ def generate_spec_tests_via_http(
     seed: int = 42,
     temperature: float = 0.0,
     loop_passes: int = 2,
+    caps: BackendCapabilities | None = None,
 ) -> str:
     """Synthesize independent edge-case pytest tests strictly from docs/spec.md + initial skeleton + test_public.py."""
     return _generate_tests_http(
         SPEC_TEST_GEN_PROMPT, _build_task_spec_user_msg(task),
         base_url=base_url, model=model, api_key=api_key, seed=seed,
-        temperature=temperature, loop_passes=loop_passes, max_tokens=3072,
+        temperature=temperature, loop_passes=loop_passes, max_tokens=3072, caps=caps,
     )
 
 
@@ -474,12 +562,13 @@ def generate_metamorphic_tests_via_http(
     seed: int = 101,
     temperature: float = 0.35,
     loop_passes: int = 2,
+    caps: BackendCapabilities | None = None,
 ) -> str:
     """Synthesize metamorphic, postcondition, and small-N brute-force oracle pytest tests from docs/spec.md ONLY."""
     return _generate_tests_http(
         METAMORPHIC_PROPERTY_TEST_PROMPT, _build_task_spec_user_msg(task),
         base_url=base_url, model=model, api_key=api_key, seed=seed,
-        temperature=temperature, loop_passes=loop_passes, max_tokens=3584,
+        temperature=temperature, loop_passes=loop_passes, max_tokens=3584, caps=caps,
     )
 
 
@@ -519,6 +608,7 @@ def generate_differential_tests_via_http(
     seed: int = 77,
     temperature: float = 0.0,
     loop_passes: int = 2,
+    caps: BackendCapabilities | None = None,
 ) -> str:
     """Synthesize targeted distinguishing pytest tests strictly from docs/spec.md + diff(Impl 1, Impl 2)."""
     spec = task.files.get("docs/spec.md", "")
@@ -535,7 +625,7 @@ def generate_differential_tests_via_http(
     return _generate_tests_http(
         DIFFERENTIAL_TEST_GEN_PROMPT, user_msg,
         base_url=base_url, model=model, api_key=api_key, seed=seed,
-        temperature=temperature, loop_passes=loop_passes, max_tokens=3072,
+        temperature=temperature, loop_passes=loop_passes, max_tokens=3072, caps=caps,
     )
 
 
@@ -544,13 +634,15 @@ def evaluate_pareto_cegis_acceptance(
     repaired_pass_set: set[str] | frozenset[str],
     *,
     repaired_public_ok: bool,
+    anti_hardcoding: AntiHardcodingVerdict | None = None,
 ) -> tuple[bool, str]:
     """Strict Pareto Superset Anti-Regression Gate for CEGIS counterexample repair.
 
     Accepts a repaired patch ONLY if:
       1. It passes 100% of the fixed public suite (`repaired_public_ok == True`), AND
       2. It passes EVERY spec/property test previously passed by the base patch (`repaired >= base`), AND
-      3. It passes STRICTLY MORE spec/property tests than the base patch (`len(repaired) > len(base)`).
+      3. It passes STRICTLY MORE spec/property tests than the base patch (`len(repaired) > len(base)`), AND
+      4. (when `anti_hardcoding` is given) it is not flagged as test-literal reward hacking.
     """
     if not repaired_public_ok:
         return False, "rejected_public_failed"
@@ -560,7 +652,52 @@ def evaluate_pareto_cegis_acceptance(
     gained = set(repaired_pass_set) - set(base_pass_set)
     if not gained:
         return False, "rejected_no_strict_gain"
+    if anti_hardcoding is not None and anti_hardcoding.flagged:
+        return False, ANTI_HARDCODING_REJECT_REASON
     return True, f"accepted_pareto_gain_+{len(gained)}"
+
+
+def evaluate_pareto_cegis_acceptance_guarded(
+    base_pass_set: set[str] | frozenset[str],
+    repaired_pass_set: set[str] | frozenset[str],
+    *,
+    repaired_public_ok: bool,
+    before_files: Mapping[str, str],
+    after_files: Mapping[str, str],
+    failing_tests: Sequence[Any],
+    language: str = "python",
+) -> tuple[bool, str, AntiHardcodingVerdict]:
+    """Strict Pareto gate + AST anti-hardcoding gate. Returns `(accepted, reason, verdict)`.
+
+    `before_files` are the pre-repair file contents, `after_files` the repaired ones, and
+    `failing_tests` the counterexamples shown to the repairer (TestOutcome / mappings / strings).
+    """
+    verdict = check_cegis_hardcoding_overfit(before_files, after_files, failing_tests, language=language)
+    accepted, reason = evaluate_pareto_cegis_acceptance(
+        base_pass_set, repaired_pass_set, repaired_public_ok=repaired_public_ok, anti_hardcoding=verdict
+    )
+    return accepted, reason, verdict
+
+
+def scan_json_objects(text: str) -> list[dict[str, Any]]:
+    """Every top-level JSON object decodable at some `{` in `text` (via `json.JSONDecoder.raw_decode`).
+
+    Unlike a greedy `\\{.*\\}` regex, prose braces before/after the payload (`{x}`, `set {1, 2}`) never
+    swallow the real object; objects carrying a `"files"` key are returned first.
+    """
+    dec = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    i = text.find("{")
+    while i != -1:
+        try:
+            obj, end = dec.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(obj, dict):
+            found.append(obj)
+        i = text.find("{", end)
+    return sorted(found, key=lambda o: 0 if isinstance(o.get("files"), dict) else 1)
 
 
 def parse_cegis_repair_response(text: str, allowed_paths: set[str] | frozenset[str]) -> dict[str, str] | None:
@@ -572,17 +709,14 @@ def parse_cegis_repair_response(text: str, allowed_paths: set[str] | frozenset[s
     stripped = text.strip()
     if not stripped or re.fullmatch(r"`*NO_BUG`*", stripped, flags=re.IGNORECASE):
         return None
-    candidates: list[str] = []
+    candidates: list[Any] = []
     for blk in re.findall(r"```(?:json)?\s*\n(.*?)```", stripped, flags=re.DOTALL | re.IGNORECASE):
-        candidates.append(blk.strip())
-    m = re.search(r"\{.*\}", stripped, flags=re.DOTALL)
-    if m:
-        candidates.append(m.group(0).strip())
-    for raw in candidates:
         try:
-            obj = json.loads(raw)
+            candidates.append(json.loads(blk.strip()))
         except ValueError:
-            continue
+            candidates.extend(scan_json_objects(blk))
+    candidates.extend(scan_json_objects(stripped))
+    for obj in candidates:
         if not isinstance(obj, dict):
             continue
         files_obj = obj.get("files") if isinstance(obj.get("files"), dict) else obj
@@ -633,8 +767,13 @@ def cegis_repair_patch_via_http(
     loop_passes: int = 2,
     super_scale: float = 0.0,
     max_failures_shown: int = 4,
+    caps: BackendCapabilities | None = None,
+    cegis_max_tokens: int = DEFAULT_CEGIS_MAX_TOKENS,
 ) -> dict[str, str] | None:
-    """Attempt a 1-shot surgical CEGIS repair strictly from docs/spec.md + failing independent spec tests."""
+    """Attempt a 1-shot surgical CEGIS repair strictly from docs/spec.md + failing independent spec tests.
+
+    `cegis_max_tokens` (default 12288) leaves room for thinking-enabled backends (e.g. `Qwen4-35B-A3B`) to
+    finish `<think>` AND emit the complete repaired file(s)."""
     if not failing_outcomes:
         return None
     src_base = _source(task.files)
@@ -660,7 +799,7 @@ def cegis_repair_patch_via_http(
         "temperature": float(temperature),
         "top_p": 1.0,
         "seed": seed,
-        "max_tokens": 4096,
+        "max_tokens": int(cegis_max_tokens),
         "stream": False,
         "loop_passes": int(loop_passes),
         "super_scale": float(super_scale),
@@ -671,7 +810,9 @@ def cegis_repair_patch_via_http(
             {"role": "user", "content": user_msg},
         ],
     }
-    raw = _post_chat_completion(base_url=base_url, api_key=api_key, body=body, timeout_s=240.0)
+    caps = caps or infer_backend_capabilities(model)
+    body, _ = sanitize_chat_payload(body, caps)
+    raw = _post_chat_completion(base_url=base_url, api_key=api_key, body=body, timeout_s=240.0, caps=caps)
     allowed_targets = set(current_edits.keys()) if len(current_edits) == 1 else set(src_base.keys())
     repaired = parse_cegis_repair_response(raw, set(src_base.keys())) or parse_cegis_repair_response(raw, allowed_targets)
     if not repaired:

@@ -11,6 +11,15 @@ import math
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .backend_capabilities import (
+    BackendCapabilities,
+    capabilities_for_family,
+    classify_model_family,
+    infer_backend_capabilities,
+    sanitize_chat_payload,
+    stripped_fields,
+)
+
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", flags=re.S | re.I)
 _TRAILING_COMMA_RE = re.compile(r'("(?:[^"\\]|\\.)*"|[0-9el}\]])(?:\s*,\s*(?=[}\]]))?')
 
@@ -55,6 +64,13 @@ class ProxyPolicyConfig:
     adaptive_error_super_scale: float | None = None
     adaptive_retry_super_scale: float | None = None
     emit_super_scale: bool = True
+    # Backend capability handling:
+    #   "auto" (default): strip unsupported loop fields only for model ids that positively match a
+    #       non-looped family (e.g. `Qwen4-35B-A3B`); Qwen 3.8 and unknown ids pass through unchanged.
+    #   None / "none": never sanitise. A family name forces that family's capabilities.
+    backend_family: str | None = "auto"
+    # Force-strip `loop_passes` / `loop_cd_omega` / `fn_loop_delegate` (vanilla upstream without loops).
+    omit_loop_passes: bool = False
 
 
 @dataclasses.dataclass
@@ -68,6 +84,7 @@ class ProxyTelemetry:
     adaptive_loop_passes: int | None = None
     adaptive_super_scale: float | None = None
     adaptive_reason: str = ""
+    stripped_backend_fields: Tuple[str, ...] = ()
 
 
 def request_allows_tools(req: dict) -> bool:
@@ -208,6 +225,59 @@ def compact_log_copy(req: dict, cfg: ProxyPolicyConfig | None = None) -> dict:
     return out
 
 
+def resolve_backend_caps(req: Dict[str, Any], cfg: ProxyPolicyConfig) -> Optional[BackendCapabilities]:
+    """Capabilities used to sanitise `req`, or None for exact passthrough (legacy Qwen 3.8 behaviour)."""
+    model = req.get("model") if isinstance(req.get("model"), str) else ""
+    fam = (cfg.backend_family or "none").strip().lower()
+    caps: Optional[BackendCapabilities]
+    if fam in ("none", "passthrough", "off"):
+        caps = None
+    elif fam == "auto":
+        family, source = classify_model_family(model)
+        caps = None if (source != "rule" or capabilities_for_family(family).supports_loop_passes) else infer_backend_capabilities(model)
+    else:
+        caps = infer_backend_capabilities(model, explicit={"model_family": fam})
+    if cfg.omit_loop_passes:
+        caps = enforce_omit_loop_passes(caps)
+    return caps
+
+
+def enforce_omit_loop_passes(caps: Optional[BackendCapabilities]) -> BackendCapabilities:
+    """`--omit-loop-passes`: a hard guarantee that no loop field (`loop_passes`, `loop_cd_omega`,
+    delegate header) ever reaches the upstream, whatever family was requested or inferred."""
+    base = caps or capabilities_for_family("qwen38_looped")
+    return dataclasses.replace(
+        base, supports_loop_passes=False, supports_loop_cd_omega=False, max_loop_passes=1, default_verify_passes=None,
+    )
+
+
+def apply_backend_sanitization(
+    req: Dict[str, Any],
+    cfg: ProxyPolicyConfig,
+    tel: Optional[ProxyTelemetry] = None,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Strip request fields the upstream backend does not support. Returns `(req, stripped)`; the
+    original object is returned untouched when nothing needs stripping."""
+    caps = resolve_backend_caps(req, cfg)
+    if caps is None:
+        return req, []
+    out, _ = sanitize_chat_payload(req, caps)
+    gone = stripped_fields(req, out)
+    if not gone:
+        return req, []
+    if tel is not None:
+        tel.stripped_backend_fields = tuple(sorted(set(tel.stripped_backend_fields) | set(gone)))
+        if "loop_passes" in gone:
+            tel.adaptive_loop_passes = None
+            # The adaptive loop decision (e.g. `error_recovery_boost`) never reached the backend, so
+            # it must not be reported (or counted in `adaptive_error_boosts`) as applied.
+            if tel.adaptive_reason:
+                tel.adaptive_reason = "stripped_non_looped_backend"
+        if "super_scale" in gone:
+            tel.adaptive_super_scale = None
+    return out, gone
+
+
 def apply_request_policy(
     req: Dict[str, Any],
     cfg: ProxyPolicyConfig,
@@ -216,7 +286,17 @@ def apply_request_policy(
     raw_store: Optional[Dict[str, str]] = None,
     retain_raw: Optional[Callable[[str, str], bool]] = None,
 ) -> Tuple[Dict[str, Any], ProxyTelemetry]:
-    """Classify once, then apply only the policy authorized for this request."""
+    """Classify once, then apply only the policy authorized for this request.
+
+    Backend capability sanitisation (see `ProxyPolicyConfig.backend_family` / `omit_loop_passes`)
+    always runs last, so non-looped upstreams never receive injected or client-supplied loop fields.
+    """
+    out, tel = _apply_request_policy_core(req, cfg, headers=headers, raw_store=raw_store, retain_raw=retain_raw)
+    out, _ = apply_backend_sanitization(out, cfg, tel)
+    return out, tel
+
+
+def _apply_request_policy_core(req, cfg, *, headers=None, raw_store=None, retain_raw=None):
     if not cfg.enabled:
         return req, ProxyTelemetry()
     if not request_allows_tools(req):
@@ -234,6 +314,12 @@ def apply_request_policy(
 
 def _apply_tool_request_policy(req, cfg, *, headers=None, raw_store=None, retain_raw=None):
     """Apply policy after the entry point has established that this request allows tools."""
+    out, tel = _apply_tool_request_policy_core(req, cfg, headers=headers, raw_store=raw_store, retain_raw=retain_raw)
+    out, _ = apply_backend_sanitization(out, cfg, tel)
+    return out, tel
+
+
+def _apply_tool_request_policy_core(req, cfg, *, headers=None, raw_store=None, retain_raw=None):
     tel = ProxyTelemetry()
     messages = req.get("messages") or []
     tel.loop_breaker_triggered, tel.loop_signature = detect_tool_loop(messages, cfg.loop_repeat_threshold)

@@ -12,8 +12,18 @@ pipeline from benchmark fixtures (`RealisticTask`) to ANY real Git repository an
      from `issue` (PR description / bug report / spec) + pre-edit base files + existing test file(s)
      (never showing candidate diffs during synthesis).
   5. CodeT Validity Filter + Differential Unified-Diff Tie-Breaker + Strict Pareto Superset CEGIS Repair.
-  6. Usable via Python API (`verify_repo_candidates`), CLI (`python -m fn_adapter.repo_apex`), or live
+  6. Anti-hardcoding CEGIS gate: repairs that memorise failing-test literals (lookup tables, literal
+     equality branches) are rejected with `reason="rejected_hardcoding_overfit"`.
+  7. Model-agnostic payloads via `BackendCapabilities` (`--backend-family` or inferred from `--model`):
+     non-looped backends (e.g. Qwen4 MoE) never receive `loop_passes`/`super_scale`/`loop_cd_omega`.
+  8. Usable via Python API (`verify_repo_candidates`), CLI (`python -m fn_adapter.repo_apex`), or live
      HTTP (`POST /fn-proxy/apex-repo-verify` in `proxy_server.py`).
+  9. Multi-language via `language_adapters.LanguageAdapter`: Python (`pytest`), JavaScript (Node >= 18
+     `node --test`, ESM/CJS, zero dependencies), Go (`go test`) and Rust (`cargo test`). The full
+     pipeline runs whenever an adapter matches AND its toolchain exists on the host; otherwise strict
+     public-pass dominance (`generic_test_cmd_passed_*`) with `adapter_status` explaining why.
+ 10. Exact LLM token accounting (`token_usage`: prompt / completion / total tokens + `llm_calls`) across
+     Spec / Meta / Diff / CEGIS calls, from the OpenAI `usage` block.
 """
 
 from __future__ import annotations
@@ -31,8 +41,16 @@ import time
 from typing import Any, Callable, Mapping, Sequence
 
 from ._fast_worker import run_in_worker
+from .anti_hardcoding import check_cegis_hardcoding_overfit
+from .backend_capabilities import (
+    KNOWN_FAMILIES,
+    BackendCapabilities,
+    infer_backend_capabilities,
+    sanitize_chat_payload,
+)
 from .cross_verify_plugin import (
     CEGIS_REPAIR_SYSTEM_PROMPT,
+    DEFAULT_CEGIS_MAX_TOKENS,
     DIFFERENTIAL_TEST_GEN_PROMPT,
     METAMORPHIC_PROPERTY_TEST_PROMPT,
     SPEC_TEST_GEN_PROMPT,
@@ -44,6 +62,13 @@ from .cross_verify_plugin import (
     extract_python_code_block,
     parse_cegis_repair_response,
     split_pytest_functions,
+)
+from .language_adapters import (
+    ADAPTER_CLASSES,
+    LanguageAdapter,
+    PythonPytestAdapter,
+    get_language_adapter,
+    select_language_adapter,
 )
 
 _IGNORE_DIRS: frozenset[str] = frozenset({
@@ -81,6 +106,19 @@ class RepoApexResult:
     differential: dict[str, Any]
     cegis: dict[str, Any]
     wall_s: float
+    # Backward-compatible additions (Phase B): the adapter language that verified the candidates
+    # (`python`, `javascript`, `go`, `rust`, or `generic` when no adapter / toolchain applied), exact
+    # LLM token usage across Spec / Meta / Diff / CEGIS calls, and the adapter selection status.
+    language: str = "python"
+    token_usage: dict[str, int] = field(default_factory=lambda: new_token_usage())
+    adapter_status: str = "ok"
+
+
+TOKEN_USAGE_KEYS: tuple[str, ...] = ("prompt_tokens", "completion_tokens", "total_tokens", "llm_calls")
+
+
+def new_token_usage() -> dict[str, int]:
+    return {k: 0 for k in TOKEN_USAGE_KEYS}
 
 
 def validate_rel_path(rel_path: str) -> PurePosixPath:
@@ -254,8 +292,15 @@ def collect_repo_context(
     *,
     context_files: Sequence[str] = (),
     max_chars: int = 16_000,
+    adapter: LanguageAdapter | None = None,
 ) -> dict[str, Any]:
-    """Collect pre-edit base source, docs, and existing tests strictly without leaking candidate diffs."""
+    """Collect pre-edit base source, docs, and existing tests strictly without leaking candidate diffs.
+
+    Only files of the LIVE (unmodified) repository are read; candidate edits are never included. With a
+    non-Python `adapter`, its manifest (`package.json` / `go.mod` / `Cargo.toml`), test files and harness
+    hints (module format, generated test path, exported names) are added; Python rendering is unchanged.
+    """
+    repo_dir = Path(repo_dir)
     root = repo_dir.resolve()
     chosen: list[str] = []
     seen: set[str] = set()
@@ -277,16 +322,14 @@ def collect_repo_context(
         _add(cf)
     for doc in ("docs/spec.md", "docs/contract.md", "README.md"):
         _add(doc)
+    if adapter is not None:
+        for manifest in adapter.context_files(repo_dir):
+            _add(manifest)
     for tp in touched_paths:
         _add(tp)
     # Include up to 2 existing test files for import/API conventions
-    test_count = 0
-    for pat in ("tests/test_*.py", "test_*.py", "tests/*.py"):
-        for p in sorted(repo_dir.glob(pat)):
-            if test_count >= 2:
-                break
-            _add(p.relative_to(repo_dir).as_posix())
-            test_count += 1
+    for rel in (adapter or PythonPytestAdapter()).collect_test_files(repo_dir, max_files=2):
+        _add(rel)
 
     blocks: list[str] = []
     used = 0
@@ -299,10 +342,17 @@ def collect_repo_context(
         file_map[rel] = txt
         blocks.append(chunk)
         used += len(chunk)
+    hints = adapter.context_hints(repo_dir, touched_paths) if adapter is not None else ""
     return {
         "issue": issue,
         "files": file_map,
-        "rendered": f"## Issue / Specification\n{issue}\n\n## Base Repository Context (pre-edit)\n" + "\n".join(blocks),
+        "language": adapter.language if adapter is not None else "python",
+        "rendered": (
+            f"## Issue / Specification\n{issue}\n\n"
+            + (f"{hints}\n" if hints else "")
+            + "## Base Repository Context (pre-edit)\n"
+            + "\n".join(blocks)
+        ),
     }
 
 
@@ -315,6 +365,46 @@ def is_python_pytest_repo(repo_dir: Path, test_cmd: str | Sequence[str], touched
     return False
 
 
+def resolve_backend_caps(
+    model: str,
+    *,
+    backend_family: str | None = None,
+    backend_caps: BackendCapabilities | None = None,
+) -> BackendCapabilities:
+    """Explicit caps > explicit family (`auto`/None = infer from model id) > inference."""
+    if backend_caps is not None:
+        return backend_caps
+    fam = (backend_family or "auto").strip().lower()
+    return infer_backend_capabilities(model, explicit=None if fam == "auto" else {"model_family": fam})
+
+
+def build_repo_chat_body(
+    *,
+    model: str,
+    caps: BackendCapabilities,
+    messages: Sequence[Mapping[str, str]],
+    temperature: float,
+    seed: int,
+    max_tokens: int,
+    enable_thinking: bool,
+) -> dict[str, Any]:
+    """Chat body for repo-APEX calls: `loop_passes` only on looped backends (Qwen 3.8: T=2)."""
+    body: dict[str, Any] = {
+        "model": model,
+        "temperature": float(temperature),
+        "top_p": 1.0,
+        "seed": seed,
+        "max_tokens": int(max_tokens),
+        "stream": False,
+        "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
+        "messages": [dict(m) for m in messages],
+    }
+    if caps.supports_loop_passes and caps.default_verify_passes is not None:
+        body["loop_passes"] = int(caps.default_verify_passes)
+    sanitized, _ = sanitize_chat_payload(body, caps)
+    return sanitized
+
+
 def generate_repo_spec_tests_via_http(
     repo_context: Mapping[str, Any],
     *,
@@ -324,23 +414,32 @@ def generate_repo_spec_tests_via_http(
     metamorphic: bool = False,
     seed: int = 42,
     temperature: float = 0.0,
+    caps: BackendCapabilities | None = None,
+    adapter: LanguageAdapter | None = None,
+    usage: dict[str, int] | None = None,
 ) -> str:
-    sys_prompt = METAMORPHIC_PROPERTY_TEST_PROMPT if metamorphic else SPEC_TEST_GEN_PROMPT
-    body = {
-        "model": model,
-        "temperature": float(temperature),
-        "top_p": 1.0,
-        "seed": seed,
-        "max_tokens": 3584 if metamorphic else 3072,
-        "stream": False,
-        "loop_passes": 2,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "messages": [
+    """Spec (or metamorphic/property) test synthesis from the zero-leakage repo context.
+
+    The explicit `caps` are forwarded to `_post_chat_completion`, so an explicit backend override is
+    never re-inferred from `body["model"]` on the wire (Phase-A audit P1-4)."""
+    ad = adapter or PythonPytestAdapter()
+    pr = ad.prompts()
+    sys_prompt = pr.metamorphic if metamorphic else pr.spec
+    caps = caps or infer_backend_capabilities(model)
+    body = build_repo_chat_body(
+        model=model,
+        caps=caps,
+        messages=[
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": str(repo_context["rendered"])},
         ],
-    }
-    return extract_python_code_block(_post_chat_completion(base_url=base_url, api_key=api_key, body=body))
+        temperature=temperature,
+        seed=seed,
+        max_tokens=3584 if metamorphic else 3072,
+        enable_thinking=False,
+    )
+    raw = _post_chat_completion(base_url=base_url, api_key=api_key, body=body, caps=caps, usage_sink=usage)
+    return ad.extract_test_code(raw)
 
 
 def generate_repo_diff_tests_via_http(
@@ -353,7 +452,13 @@ def generate_repo_diff_tests_via_http(
     model: str,
     api_key: str = "",
     seed: int = 77,
+    caps: BackendCapabilities | None = None,
+    adapter: LanguageAdapter | None = None,
+    usage: dict[str, int] | None = None,
+    context_hints: str = "",
 ) -> str:
+    ad = adapter or PythonPytestAdapter()
+    caps = caps or infer_backend_capabilities(model)
     base_map = {
         path: (repo_dir / path).read_text(encoding="utf-8", errors="replace")
         for path in sorted(set(edits_1) | set(edits_2))
@@ -364,23 +469,23 @@ def generate_repo_diff_tests_via_http(
         return ""
     user_msg = (
         f"## Issue / Specification\n{issue}\n\n"
-        f"## Unified Diff Between Anonymous Candidates\n```diff\n{diff_txt}\n```\n"
+        + (f"{context_hints}\n" if context_hints else "")
+        + f"## Unified Diff Between Anonymous Candidates\n```diff\n{diff_txt}\n```\n"
     )
-    body = {
-        "model": model,
-        "temperature": 0.0,
-        "top_p": 1.0,
-        "seed": seed,
-        "max_tokens": 3072,
-        "stream": False,
-        "loop_passes": 2,
-        "chat_template_kwargs": {"enable_thinking": False},
-        "messages": [
-            {"role": "system", "content": DIFFERENTIAL_TEST_GEN_PROMPT},
+    body = build_repo_chat_body(
+        model=model,
+        caps=caps,
+        messages=[
+            {"role": "system", "content": ad.prompts().differential},
             {"role": "user", "content": user_msg},
         ],
-    }
-    return extract_python_code_block(_post_chat_completion(base_url=base_url, api_key=api_key, body=body))
+        temperature=0.0,
+        seed=seed,
+        max_tokens=3072,
+        enable_thinking=False,
+    )
+    raw = _post_chat_completion(base_url=base_url, api_key=api_key, body=body, caps=caps, usage_sink=usage)
+    return ad.extract_test_code(raw)
 
 
 def cegis_repair_repo_via_http(
@@ -394,12 +499,21 @@ def cegis_repair_repo_via_http(
     api_key: str = "",
     seed: int = 42,
     max_failures_shown: int = 4,
+    caps: BackendCapabilities | None = None,
+    adapter: LanguageAdapter | None = None,
+    usage: dict[str, int] | None = None,
+    cegis_max_tokens: int = DEFAULT_CEGIS_MAX_TOKENS,
 ) -> dict[str, str] | None:
+    """One-shot CEGIS repair. `cegis_max_tokens` (default 12288) leaves thinking-enabled backends
+    (e.g. `Qwen4-35B-A3B`) room to close `<think>` AND emit the complete repaired file(s)."""
     if not failing_outcomes or not current_edits:
         return None
-    src_block = "\n\n".join(f"### {p}\n```python\n{c}\n```" for p, c in sorted(current_edits.items()))
+    ad = adapter or PythonPytestAdapter()
+    caps = caps or infer_backend_capabilities(model)
+    fence = ad.code_fence
+    src_block = "\n\n".join(f"### {p}\n```{fence}\n{c}\n```" for p, c in sorted(current_edits.items()))
     fail_blocks = [
-        f"#### Failing Test: `{o.name}`\n```python\n{o.test_source.strip()}\n```\n"
+        f"#### Failing Test: `{o.name}`\n```{fence}\n{o.test_source.strip()}\n```\n"
         f"Traceback:\n```\n{o.traceback_excerpt.strip()}\n```"
         for o in list(failing_outcomes)[:max_failures_shown]
     ]
@@ -408,22 +522,21 @@ def cegis_repair_repo_via_http(
         f"## Current Modified Files\n{src_block}\n\n"
         f"## Failing Independent Spec/Property Tests\n" + "\n\n".join(fail_blocks) + "\n"
     )
-    body = {
-        "model": model,
-        "temperature": 0.0,
-        "top_p": 1.0,
-        "seed": seed,
-        "max_tokens": 4096,
-        "stream": False,
-        "loop_passes": 2,
-        "chat_template_kwargs": {"enable_thinking": True},
-        "messages": [
-            {"role": "system", "content": CEGIS_REPAIR_SYSTEM_PROMPT},
+    body = build_repo_chat_body(
+        model=model,
+        caps=caps,
+        messages=[
+            {"role": "system", "content": ad.prompts().cegis},
             {"role": "user", "content": user_msg},
         ],
-    }
-    raw = _post_chat_completion(base_url=base_url, api_key=api_key, body=body, timeout_s=240.0)
-    repaired = parse_cegis_repair_response(raw, set(current_edits.keys()))
+        temperature=0.0,
+        seed=seed,
+        max_tokens=int(cegis_max_tokens),
+        enable_thinking=True,
+    )
+    raw = _post_chat_completion(base_url=base_url, api_key=api_key, body=body, timeout_s=240.0, caps=caps,
+                                usage_sink=usage)
+    repaired = ad.parse_repair_response(raw, set(current_edits.keys()))
     if not repaired:
         return None
     return {**current_edits, **repaired}
@@ -467,6 +580,28 @@ def is_clean_spec_assertion_failure(outcome: TestOutcome) -> bool:
     return any(marker in tb for marker in _UNANIMOUS_SPEC_ASSERT_MARKERS)
 
 
+def resolve_language_adapter(
+    repo_dir: Path,
+    test_cmd: str | Sequence[str],
+    touched_paths: Sequence[str],
+    *,
+    language: str | None = None,
+    language_adapter: LanguageAdapter | None = None,
+    generated_test_source: str | None = None,
+) -> LanguageAdapter | None:
+    """Explicit adapter > explicit `language` (`auto`/None = detect) > detection. A caller-provided
+    `generated_test_source` keeps the legacy behaviour of forcing pytest when nothing is detected."""
+    if language_adapter is not None:
+        return language_adapter
+    lang = (language or "auto").strip().lower()
+    if lang not in ("", "auto"):
+        return get_language_adapter(lang)
+    adapter = select_language_adapter(repo_dir, test_cmd, touched_paths)
+    if adapter is None and generated_test_source:
+        adapter = PythonPytestAdapter()
+    return adapter
+
+
 def verify_repo_candidates(
     repo_dir: Path | str,
     issue: str,
@@ -488,14 +623,32 @@ def verify_repo_candidates(
     diff_gen_fn: Callable[[Mapping[str, str], Mapping[str, str]], str] | None = None,
     cegis_fn: Callable[[Mapping[str, str], Sequence[TestOutcome]], dict[str, str] | None] | None = None,
     py_test_runner: Callable[[Path, Mapping[str, str], str, str], TestOutcome] | None = None,
+    enable_anti_hardcoding: bool = True,
+    backend_family: str | None = None,
+    backend_caps: BackendCapabilities | None = None,
+    language: str | None = None,
+    language_adapter: LanguageAdapter | None = None,
+    test_runner: Callable[[Path, Mapping[str, str], str, str], TestOutcome] | None = None,
+    unit_test_timeout_s: float | None = None,
+    cegis_max_tokens: int = DEFAULT_CEGIS_MAX_TOKENS,
 ) -> RepoApexResult:
-    """Verify and select (or Pareto-repair) the best candidate patch for any real Git repository."""
+    """Verify and select (or Pareto-repair) the best candidate patch for any real Git repository.
+
+    A `LanguageAdapter` (Python pytest, JavaScript `node --test`, Go `go test`, Rust `cargo test`) is
+    selected from `language` / `test_cmd` / touched files. When one matches AND its toolchain is
+    available, the complete APEX pipeline runs (public dominance, zero-leakage Spec + Metamorphic
+    synthesis, isolated execution + CodeT filter, differential tie-break, unanimous-failure rescue,
+    Strict Pareto + anti-hardcoding CEGIS). Otherwise strict public-pass dominance picks the earliest
+    public-OK candidate (`generic_test_cmd_passed_*`) and `adapter_status` records why.
+    """
     t0 = time.monotonic()
+    caps = resolve_backend_caps(model, backend_family=backend_family, backend_caps=backend_caps)
     root = Path(repo_dir).resolve()
     if not root.is_dir():
         raise ValueError(f"repo_dir does not exist: {root}")
     if not candidates:
         raise ValueError("candidates must be non-empty")
+    usage = new_token_usage()
 
     # 1. Materialize & execute real `test_cmd` on every candidate in isolated checkouts
     effective_edits: list[dict[str, str]] = []
@@ -522,6 +675,20 @@ def verify_repo_candidates(
             if cmd_res.ok and eff:
                 eligible.append((i, cand, eff))
 
+    touched_unique = list(dict.fromkeys(all_touched))
+    adapter = resolve_language_adapter(
+        root, test_cmd, touched_unique, language=language, language_adapter=language_adapter,
+        generated_test_source=generated_test_source,
+    )
+    lang = adapter.language if adapter is not None else "generic"
+    adapter_ok = adapter is not None and adapter.available()
+    if adapter is None:
+        adapter_status = "no_language_adapter"
+    elif not adapter_ok:
+        adapter_status = f"unavailable: {adapter.unavailable_reason() or 'toolchain not found'}"
+    else:
+        adapter_status = "ok"
+
     if not eligible:
         return RepoApexResult(
             chosen_name=candidates[0].name,
@@ -536,6 +703,9 @@ def verify_repo_candidates(
             differential={"triggered": False, "valid": 0, "scores": {}},
             cegis={"attempted": False, "accepted": False, "reason": "skipped"},
             wall_s=round(time.monotonic() - t0, 2),
+            language=lang,
+            token_usage=usage,
+            adapter_status=adapter_status,
         )
 
     # Deduplicate identical effective edits preserving earliest anchor index
@@ -547,12 +717,12 @@ def verify_repo_candidates(
             seen_sigs.add(sig)
             unique_elig.append(item)
 
-    python_mode = is_python_pytest_repo(root, test_cmd, all_touched) or bool(generated_test_source)
     diff_meta: dict[str, Any] = {"triggered": False, "valid": 0, "scores": {}}
     cegis_meta: dict[str, Any] = {"attempted": False, "accepted": False, "reason": "skipped"}
 
-    if not python_mode:
-        # Non-Python / generic repo: pick earliest public_ok candidate (strict public-pass dominance)
+    if not adapter_ok:
+        # No adapter matched, or the language toolchain is missing on this host: pick the earliest
+        # public_ok candidate (strict public-pass dominance). Never fake-pass generated tests.
         i0, c0, e0 = unique_elig[0]
         return RepoApexResult(
             chosen_name=c0.name,
@@ -567,31 +737,41 @@ def verify_repo_candidates(
             differential=diff_meta,
             cegis=cegis_meta,
             wall_s=round(time.monotonic() - t0, 2),
+            language=lang,
+            token_usage=usage,
+            adapter_status=adapter_status,
         )
+    assert adapter is not None
 
-    # 2. Synthesize or parse independent Spec + Metamorphic pytest tests (zero confirmation bias!)
-    repo_ctx = collect_repo_context(root, issue, all_touched, context_files=context_files)
+    # 2. Synthesize or parse independent Spec + Metamorphic tests (zero confirmation bias!)
+    repo_ctx = collect_repo_context(root, issue, touched_unique, context_files=context_files, adapter=adapter)
     if generated_test_source is not None:
-        tests = combine_split_test_suites([("spec", generated_test_source)])
+        tests = adapter.combine_split_suites([("spec", generated_test_source)])
     else:
         s_fn = spec_gen_fn or (
             lambda ctx: generate_repo_spec_tests_via_http(
-                ctx, base_url=base_url, model=model, api_key=api_key, metamorphic=False, seed=42, temperature=0.0
+                ctx, base_url=base_url, model=model, api_key=api_key, metamorphic=False, seed=42, temperature=0.0,
+                caps=caps, adapter=adapter, usage=usage,
             )
         )
         m_fn = meta_gen_fn or (
             lambda ctx: generate_repo_spec_tests_via_http(
-                ctx, base_url=base_url, model=model, api_key=api_key, metamorphic=True, seed=101, temperature=0.35
+                ctx, base_url=base_url, model=model, api_key=api_key, metamorphic=True, seed=101, temperature=0.35,
+                caps=caps, adapter=adapter, usage=usage,
             )
         )
-        tests = combine_split_test_suites([("spec", s_fn(repo_ctx)), ("meta", m_fn(repo_ctx))])
+        tests = adapter.combine_split_suites([("spec", s_fn(repo_ctx)), ("meta", m_fn(repo_ctx))])
 
-    runner = py_test_runner or (lambda rdir, ed, nm, src: run_isolated_repo_pytest(rdir, ed, nm, src))
+    custom_runner = test_runner or py_test_runner
+    unit_kw: dict[str, Any] = {} if unit_test_timeout_s is None else {"timeout_s": float(unit_test_timeout_s)}
+    runner = custom_runner or (
+        lambda rdir, ed, nm, src: adapter.run_single_test(rdir, ed, nm, src, **unit_kw)
+    )
 
     def _run_suite_on_edits(edits: Mapping[str, str], tlist: Sequence[tuple[str, str]]) -> list[TestOutcome]:
         if not tlist:
             return []
-        if max_workers <= 1 or len(tlist) <= 1 or py_test_runner is not None:
+        if max_workers <= 1 or len(tlist) <= 1 or custom_runner is not None:
             return [runner(root, edits, nm, src) for nm, src in tlist]
         with ThreadPoolExecutor(max_workers=min(max_workers, len(tlist))) as ex:
             futs = [ex.submit(runner, root, edits, nm, src) for nm, src in tlist]
@@ -605,6 +785,7 @@ def verify_repo_candidates(
         pass_sets[c.name] = {o.name for o in outs if o.passed}
 
     unanimous_names: set[str] = set()
+    diff_test_names: set[str] = set()
     cegis_mode = "disagreement_repair"
     if len(unique_elig) == 1:
         best_i, best_c, best_edits = unique_elig[0]
@@ -626,19 +807,36 @@ def verify_repo_candidates(
             diff_meta["triggered"] = True
             d_fn = diff_gen_fn or (
                 lambda a, b: generate_repo_diff_tests_via_http(
-                    root, issue, a, b, base_url=base_url, model=model, api_key=api_key
+                    root, issue, a, b, base_url=base_url, model=model, api_key=api_key, caps=caps,
+                    adapter=adapter, usage=usage, context_hints=adapter.context_hints(root, touched_unique),
                 )
             )
-            diff_tests = split_pytest_functions(d_fn(e1, e2))
+            existing_names = {nm for nm, _ in tests}
+            diff_tests = []
+            for nm, src in adapter.split_tests(d_fn(e1, e2)):
+                while nm in existing_names:  # never let a tie-breaker id shadow a spec/meta test id
+                    nm = f"{nm}_dup"
+                existing_names.add(nm)
+                diff_tests.append((nm, src))
             if diff_tests:
-                d1 = {o.name for o in _run_suite_on_edits(e1, diff_tests) if o.passed}
-                d2 = {o.name for o in _run_suite_on_edits(e2, diff_tests) if o.passed}
+                d1_outs = _run_suite_on_edits(e1, diff_tests)
+                d2_outs = _run_suite_on_edits(e2, diff_tests)
+                d1 = {o.name for o in d1_outs if o.passed}
+                d2 = {o.name for o in d2_outs if o.passed}
                 d_valid = d1 | d2
                 diff_meta["valid"] = len(d_valid)
                 diff_meta["scores"] = {c1.name: len(d1 & d_valid), c2.name: len(d2 & d_valid)}
                 scores[c1.name] += len(d1 & d_valid)
                 scores[c2.name] += len(d2 & d_valid)
                 tests = list(tests) + diff_tests
+                diff_test_names = {nm for nm, _ in diff_tests}
+                # Differential tie-breakers join the CodeT-valid set (after scoring, so no double count):
+                # the CEGIS base pass set / eval suite then include them and a repair that regresses a
+                # passing differential test is rejected by the Strict Pareto Gate.
+                valid_names |= d_valid
+                for (_, c_d, _), d_set, d_outs in ((tied[0], d1, d1_outs), (tied[1], d2, d2_outs)):
+                    pass_sets[c_d.name] = pass_sets[c_d.name] | d_set
+                    outcomes_by_name[c_d.name] = list(outcomes_by_name[c_d.name]) + list(d_outs)
 
         best_i, best_c, best_edits = max(unique_elig, key=lambda x: scores[x[1].name])
         anchor_name = unique_elig[0][1].name
@@ -655,13 +853,15 @@ def verify_repo_candidates(
 
         # Unanimous-Failure Pareto Rescue: when every candidate fails the same clean spec
         # assertion(s) (e.g., all patches missed a documented edge-case error contract),
-        # hand ONLY clean assertion/raises failures (never Import/Syntax/Name/Type errors)
-        # to CEGIS while keeping the Strict Pareto Gate (public_ok + 0 regressions + strict gain).
+        # hand ONLY clean assertion/raises failures (never import / syntax / reference / type errors,
+        # as judged by the language adapter) to CEGIS while keeping the Strict Pareto Gate
+        # (public_ok + 0 regressions + strict gain).
         if enable_unanimous_cegis and not failing_for_cegis:
             unanimous_fails = [
                 o
                 for o in outcomes_by_name[best_c.name]
-                if (o.name not in valid_names) and is_clean_spec_assertion_failure(o)
+                if (o.name not in valid_names) and (o.name not in diff_test_names)
+                and adapter.is_clean_spec_assertion_failure(o)
             ]
             if unanimous_fails:
                 unanimous_names = {o.name for o in unanimous_fails}
@@ -680,7 +880,8 @@ def verify_repo_candidates(
             cegis_meta["unanimous_candidates"] = len(unanimous_names)
         r_fn = cegis_fn or (
             lambda cur, fails: cegis_repair_repo_via_http(
-                root, issue, cur, fails, base_url=base_url, model=model, api_key=api_key
+                root, issue, cur, fails, base_url=base_url, model=model, api_key=api_key, caps=caps,
+                adapter=adapter, usage=usage, cegis_max_tokens=cegis_max_tokens,
             )
         )
         repaired = r_fn(chosen_edits, failing_for_cegis)
@@ -691,8 +892,21 @@ def verify_repo_candidates(
                 pub_ok = ok_ap and run_repo_test_command(work, test_cmd, timeout_s=test_timeout_s).ok
             rep_outs = _run_suite_on_edits(rep_eff, cegis_eval_tests) if pub_ok else []
             rep_pass = {o.name for o in rep_outs if o.passed}
+            verdict = None
+            if enable_anti_hardcoding and ok_ap:
+                # Pre-repair content of every repaired file: the candidate's edit, else the base repo file.
+                before_map: dict[str, str] = {}
+                for rel in rep_eff:
+                    if rel in chosen_edits:
+                        before_map[rel] = chosen_edits[rel]
+                    else:
+                        base_p = root / rel
+                        if base_p.is_file():
+                            before_map[rel] = base_p.read_text(encoding="utf-8", errors="replace")
+                verdict = check_cegis_hardcoding_overfit(before_map, rep_eff, failing_for_cegis, language=adapter.language)
+                cegis_meta["anti_hardcoding"] = verdict.to_dict()
             acc, acc_reason = evaluate_pareto_cegis_acceptance(
-                cegis_base_pass, rep_pass, repaired_public_ok=pub_ok
+                cegis_base_pass, rep_pass, repaired_public_ok=pub_ok, anti_hardcoding=verdict
             )
             cegis_meta.update({
                 "accepted": acc,
@@ -718,12 +932,15 @@ def verify_repo_candidates(
         chosen_public_ok=True,
         reason=reason,
         total_generated_tests=len(tests),
-        valid_tests=len(valid_names) + int(diff_meta.get("valid", 0)),
+        valid_tests=len(valid_names),  # already includes the valid differential tie-breaker tests
         scores_by_name=scores,
         public_results=public_results,
         differential=diff_meta,
         cegis=cegis_meta,
         wall_s=round(time.monotonic() - t0, 2),
+        language=lang,
+        token_usage=usage,
+        adapter_status=adapter_status,
     )
 
 
@@ -752,6 +969,11 @@ def main() -> None:
     ap.add_argument("--candidates-json", type=Path, default=None, help="JSON list of {name, edits?, unified_diff?}")
     ap.add_argument("--base-url", default="http://127.0.0.1:18081")
     ap.add_argument("--model", default="qwen3.8-flash-next-iq3_s-dual")
+    ap.add_argument("--backend-family", default="auto", choices=("auto", *KNOWN_FAMILIES),
+                    help="Backend capability family (default: infer from --model)")
+    ap.add_argument("--no-anti-hardcoding", action="store_true", help="Disable the CEGIS anti-hardcoding gate")
+    ap.add_argument("--language", default="auto", choices=("auto", *ADAPTER_CLASSES),
+                    help="Language adapter (default: detect from --test-cmd / touched files)")
     ap.add_argument("--no-cegis", action="store_true")
     ap.add_argument("--no-unanimous-cegis", action="store_true")
     ap.add_argument("--no-differential", action="store_true")
@@ -786,6 +1008,9 @@ def main() -> None:
         enable_differential=not args.no_differential,
         enable_cegis=not args.no_cegis,
         enable_unanimous_cegis=not args.no_unanimous_cegis,
+        enable_anti_hardcoding=not args.no_anti_hardcoding,
+        backend_family=args.backend_family,
+        language=args.language,
     )
     applied: list[str] = []
     if args.apply and res.chosen_public_ok and res.chosen_edits:
@@ -802,6 +1027,9 @@ def main() -> None:
         "public_results": res.public_results,
         "differential": res.differential,
         "cegis": res.cegis,
+        "language": res.language,
+        "adapter_status": res.adapter_status,
+        "token_usage": res.token_usage,
         "applied_files": applied,
         "wall_s": res.wall_s,
     }

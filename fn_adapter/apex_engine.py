@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from .backend_capabilities import KNOWN_FAMILIES, BackendCapabilities, infer_backend_capabilities, sanitize_chat_payload
 from .bench_hard_eval import HARD_AGENT_TASKS
 from .bench_realistic import PUBLIC, RealisticTask, _run_real_pytest, _source, grade_hidden
 from .bench_unseen_hard import UNSEEN_HARD_TASKS
@@ -47,6 +48,7 @@ from .cross_verify_plugin import (
     cegis_repair_patch_via_http,
     combine_split_test_suites,
     evaluate_pareto_cegis_acceptance,
+    evaluate_pareto_cegis_acceptance_guarded,
     evaluate_tests_parallel,
     extract_partial_workspace_from_trajectory,
     generate_differential_tests_via_http,
@@ -68,6 +70,7 @@ class ApexConfig:
     enable_cegis_repair: bool = True
     enable_differential_tiebreak: bool = True
     enable_warm_handoff: bool = True
+    enable_anti_hardcoding: bool = True
     stage1_spec: tuple[str, float, float, int] = ("C_diverse", 0.0, 0.65, 101)
     stage2_specs: tuple[tuple[str, float, float, int], ...] = (
         ("A_base", 0.0, 0.0, 42),
@@ -125,9 +128,17 @@ def run_candidate_episode(
     super_scale: float,
     temperature: float,
     seed: int,
+    caps: BackendCapabilities | None = None,
 ) -> CandidateRunResult:
-    """Run one Option-A A_HARNESS_FEEDBACK episode capturing both committed edits and partial checkpoint."""
-    extra = {"loop_passes": 2, "loop_cd_omega": 0.0, "super_scale": float(super_scale)}
+    """Run one Option-A A_HARNESS_FEEDBACK episode capturing both committed edits and partial checkpoint.
+
+    `caps` (default: inferred from `model`) decides which private loop fields the backend accepts:
+    non-looped backends never receive `loop_passes` / `loop_cd_omega` / `super_scale`.
+    """
+    caps = caps or infer_backend_capabilities(model)
+    extra, _ = sanitize_chat_payload(
+        {"loop_passes": 2, "loop_cd_omega": 0.0, "super_scale": float(super_scale)}, caps
+    )
     backend = StrataHTTPBackend(
         base_url,
         model,
@@ -233,8 +244,10 @@ def _try_cegis_repair(
     public_verifier: Callable[[RealisticTask, Mapping[str, str]], bool] = _verify_public_edits,
     max_workers: int = 4,
     runner: Callable[[Mapping[str, str], str, str], TestOutcome] | None = None,
+    anti_hardcoding: bool = True,
 ) -> tuple[CandidatePatch, set[str], list[TestOutcome], dict[str, Any]]:
-    """Run 1-shot CEGIS repair gated by the Strict Pareto Superset Anti-Regression invariant."""
+    """Run 1-shot CEGIS repair gated by the Strict Pareto Superset Anti-Regression invariant and
+    (when `anti_hardcoding`) the static test-literal reward-hacking gate."""
     info: dict[str, Any] = {"attempted": False, "accepted": False, "reason": "skipped"}
     if not failing_outcomes:
         return parent, parent_pass_set, [], info
@@ -250,9 +263,21 @@ def _try_cegis_repair(
     _, rep_pass_set, rep_failed = _eval_patch_against_tests(
         task, repaired_edits, all_tests, max_workers=max_workers, runner=runner
     )
-    accepted, reason = evaluate_pareto_cegis_acceptance(
-        parent_pass_set, rep_pass_set, repaired_public_ok=pub_ok
-    )
+    if anti_hardcoding:
+        orig_src = _source(task.files)
+        before_files = {
+            p: (parent.edits[p] if p in parent.edits else orig_src.get(p, ""))
+            for p in repaired_edits
+        }
+        accepted, reason, verdict = evaluate_pareto_cegis_acceptance_guarded(
+            parent_pass_set, rep_pass_set, repaired_public_ok=pub_ok,
+            before_files=before_files, after_files=dict(repaired_edits), failing_tests=list(failing_outcomes),
+        )
+        info["anti_hardcoding"] = verdict.to_dict()
+    else:
+        accepted, reason = evaluate_pareto_cegis_acceptance(
+            parent_pass_set, rep_pass_set, repaired_public_ok=pub_ok
+        )
     info["accepted"] = accepted
     info["reason"] = reason
     info["base_passed"] = len(parent_pass_set)
@@ -345,6 +370,7 @@ def run_apex_task(
                 task, cur_p, cur_pass, cur_fail, tests,
                 repair_fn=cegis_repair, public_verifier=public_verifier,
                 max_workers=config.max_test_workers, runner=test_runner,
+                anti_hardcoding=config.enable_anti_hardcoding,
             )
             cegis_logs.append({"stage": "stage1", **cinfo})
             if cinfo.get("accepted"):
@@ -483,6 +509,7 @@ def run_apex_task(
                         task, only, only_pass, only_fail, tests,
                         repair_fn=cegis_repair, public_verifier=public_verifier,
                         max_workers=config.max_test_workers, runner=test_runner,
+                        anti_hardcoding=config.enable_anti_hardcoding,
                     )
                     cegis_logs.append({"stage": "single_final", **cinfo})
                     if cinfo.get("accepted"):
@@ -548,6 +575,7 @@ def run_apex_task(
                         task, chosen_patch, win_valid_pass, valid_failed_for_winner, valid_test_pairs,
                         repair_fn=cegis_repair, public_verifier=public_verifier,
                         max_workers=config.max_test_workers, runner=test_runner,
+                        anti_hardcoding=config.enable_anti_hardcoding,
                     )
                     cegis_logs.append({"stage": "multi_valid_final", **cinfo})
                     if cinfo.get("accepted"):
@@ -605,9 +633,11 @@ def run_apex_suite(
     pack_tokenizer_dir: Path,
     out_dir: Path,
     config: ApexConfig = ApexConfig(),
+    backend_caps: BackendCapabilities | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, Any]] = []
+    caps = backend_caps or infer_backend_capabilities(model)
 
     def _run_cand(task_arg: RealisticTask, **kw: Any) -> CandidateRunResult:
         return run_candidate_episode(
@@ -618,6 +648,7 @@ def run_apex_suite(
             tokenizer_dir=tokenizer_dir,
             strata_terminal_dir=strata_terminal_dir,
             pack_tokenizer_dir=pack_tokenizer_dir,
+            caps=caps,
             **kw,
         )
 
@@ -627,16 +658,16 @@ def run_apex_suite(
             config=config,
             run_candidate=_run_cand,
             gen_spec_tests=lambda t: generate_spec_tests_via_http(
-                t, base_url=base_url, model=model, api_key=api_key, seed=42, temperature=0.0
+                t, base_url=base_url, model=model, api_key=api_key, seed=42, temperature=0.0, caps=caps
             ),
             gen_meta_tests=lambda t: generate_metamorphic_tests_via_http(
-                t, base_url=base_url, model=model, api_key=api_key, seed=101, temperature=0.35
+                t, base_url=base_url, model=model, api_key=api_key, seed=101, temperature=0.35, caps=caps
             ),
             gen_diff_tests=lambda t, e1, e2: generate_differential_tests_via_http(
-                t, e1, e2, base_url=base_url, model=model, api_key=api_key, seed=77, temperature=0.0
+                t, e1, e2, base_url=base_url, model=model, api_key=api_key, seed=77, temperature=0.0, caps=caps
             ),
             cegis_repair=lambda t, cur, fails: cegis_repair_patch_via_http(
-                t, cur, fails, base_url=base_url, model=model, api_key=api_key, seed=42, temperature=0.0
+                t, cur, fails, base_url=base_url, model=model, api_key=api_key, seed=42, temperature=0.0, caps=caps
             ),
         )
         rows.append(rec)
@@ -691,9 +722,15 @@ def main() -> None:
     ap.add_argument("--suites", default="unseen6,hard10")
     ap.add_argument("--tasks", default="", help="Optional comma-separated subset of task_ids")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--backend-family", default="auto", choices=("auto", *KNOWN_FAMILIES),
+                    help="Backend capability family (default: infer from --model)")
+    ap.add_argument("--no-anti-hardcoding", action="store_true", help="Disable the CEGIS anti-hardcoding gate")
     args = ap.parse_args()
 
     api_key = os.environ.get("STRATA_API_KEY", "")
+    fam = args.backend_family
+    caps = infer_backend_capabilities(args.model, explicit=None if fam == "auto" else {"model_family": fam})
+    config = ApexConfig(enable_anti_hardcoding=not args.no_anti_hardcoding)
     task_filter = {s.strip() for s in args.tasks.split(",") if s.strip()}
     suites = [s.strip() for s in args.suites.split(",") if s.strip()]
     overall = {}
@@ -705,6 +742,7 @@ def main() -> None:
                 base_url=args.base_url, model=args.model, api_key=api_key,
                 tokenizer_dir=args.tokenizer_dir, strata_terminal_dir=args.strata_terminal_dir,
                 pack_tokenizer_dir=args.pack_tokenizer_dir, out_dir=args.out / "unseen6",
+                config=config, backend_caps=caps,
             )
     if "hard10" in suites:
         tlist = [t for t in HARD_AGENT_TASKS if not task_filter or t.task_id in task_filter]
@@ -714,6 +752,7 @@ def main() -> None:
                 base_url=args.base_url, model=args.model, api_key=api_key,
                 tokenizer_dir=args.tokenizer_dir, strata_terminal_dir=args.strata_terminal_dir,
                 pack_tokenizer_dir=args.pack_tokenizer_dir, out_dir=args.out / "hard10",
+                config=config, backend_caps=caps,
             )
     (args.out / "overall_apex_summary.json").write_text(
         json.dumps(overall, indent=2, ensure_ascii=False), encoding="utf-8"

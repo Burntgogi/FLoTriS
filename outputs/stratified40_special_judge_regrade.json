@@ -1,0 +1,411 @@
+{
+  "schema": "flotris.lcb_special_judge_regrade.v1",
+  "suite": "livecodebench",
+  "source": {
+    "eval_dir_name": "gate2_lcb_v6_strat40",
+    "dataset": "livecodebench/code_generation_lite:test6.jsonl",
+    "dataset_sha256": "bb4c364f71921c4495a6ad15abe1a927350b720009f4933e2e71f8af0f6fd1f5",
+    "manifest": {
+      "lcb_sample": "stratified40",
+      "seed": 42,
+      "n": 40,
+      "item_ids_sha256": "f7b9de0d0a796c0550545bbfb4750c60a53b9000a9d231b405248e29d81ca9bf",
+      "runner_sha256": "50d1435a1cda2de6",
+      "model": "qwen3.8-flash-next-iq3_s"
+    },
+    "item_ids_sha256_recomputed": "f7b9de0d0a796c0550545bbfb4750c60a53b9000a9d231b405248e29d81ca9bf",
+    "manifest_item_ids_verified": true,
+    "original_jsonl_modified": false
+  },
+  "grading_policy": {
+    "special_judge_tasks": [
+      "abc396_e",
+      "arc191_c"
+    ],
+    "special_judge_scope": "all public + private tests executed (no early stop), timeout_s per test",
+    "timeout_s": 6.0,
+    "non_special_judge_tasks": "recorded verdict retained (exact-match grading is the official checker for single-answer problems)"
+  },
+  "judge_self_check": {
+    "abc396_e": {
+      "tests": 43,
+      "official_outputs_accepted": 43,
+      "rejected": []
+    },
+    "arc191_c": {
+      "tests": 2,
+      "official_outputs_accepted": 2,
+      "rejected": []
+    }
+  },
+  "arms": {
+    "apex": {
+      "n": 40,
+      "raw_passed": 34,
+      "regraded_passed": 36,
+      "delta": 2,
+      "raw_pass_rate": 0.85,
+      "regraded_pass_rate": 0.9,
+      "flips": [
+        {
+          "task_id": "abc396_e",
+          "raw": false,
+          "regraded": true
+        },
+        {
+          "task_id": "arc191_c",
+          "raw": false,
+          "regraded": true
+        }
+      ],
+      "regraded_passed_with_anti_hardcoding_gate": 36,
+      "delta_with_anti_hardcoding_gate": 2
+    },
+    "C_div": {
+      "n": 40,
+      "raw_passed": 31,
+      "regraded_passed": 33,
+      "delta": 2,
+      "raw_pass_rate": 0.775,
+      "regraded_pass_rate": 0.825,
+      "flips": [
+        {
+          "task_id": "abc396_e",
+          "raw": false,
+          "regraded": true
+        },
+        {
+          "task_id": "arc191_c",
+          "raw": false,
+          "regraded": true
+        }
+      ]
+    },
+    "T1": {
+      "n": 40,
+      "raw_passed": 34,
+      "regraded_passed": 36,
+      "delta": 2,
+      "raw_pass_rate": 0.85,
+      "regraded_pass_rate": 0.9,
+      "flips": [
+        {
+          "task_id": "abc396_e",
+          "raw": false,
+          "regraded": true
+        },
+        {
+          "task_id": "arc191_c",
+          "raw": false,
+          "regraded": true
+        }
+      ]
+    },
+    "T2": {
+      "n": 40,
+      "raw_passed": 33,
+      "regraded_passed": 35,
+      "delta": 2,
+      "raw_pass_rate": 0.825,
+      "regraded_pass_rate": 0.875,
+      "flips": [
+        {
+          "task_id": "abc396_e",
+          "raw": false,
+          "regraded": true
+        },
+        {
+          "task_id": "arc191_c",
+          "raw": false,
+          "regraded": true
+        }
+      ]
+    },
+    "T3_cd": {
+      "n": 40,
+      "raw_passed": 32,
+      "regraded_passed": 34,
+      "delta": 2,
+      "raw_pass_rate": 0.8,
+      "regraded_pass_rate": 0.85,
+      "flips": [
+        {
+          "task_id": "abc396_e",
+          "raw": false,
+          "regraded": true
+        },
+        {
+          "task_id": "arc191_c",
+          "raw": false,
+          "regraded": true
+        }
+      ]
+    }
+  },
+  "special_judge_items": {
+    "abc396_e": {
+      "apex": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 4: got='0 0 23 22' want='22 23 0 0'",
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 43
+        },
+        "code_sha256_16": "3700a27aa2ba7688",
+        "chosen": "A_base",
+        "selector_reason": "public_plus_3way_edge_consensus"
+      },
+      "C_div": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 4: got='0 0 23 22' want='22 23 0 0'",
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 43
+        },
+        "code_sha256_16": "ab181735a7b7ab02"
+      },
+      "T1": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 4: got='0 0 23 22' want='22 23 0 0'",
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 43
+        },
+        "code_sha256_16": "63469ffeda8dceea"
+      },
+      "T2": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 4: got='0 0 23 22' want='22 23 0 0'",
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 43
+        },
+        "code_sha256_16": "3700a27aa2ba7688"
+      },
+      "T3_cd": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 4: got='0 0 23 22' want='22 23 0 0'",
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 43
+        },
+        "code_sha256_16": "d85b7b4a029efb3b"
+      }
+    },
+    "arc191_c": {
+      "apex": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 1: got='100 9801\\n196 38025\\n109 11664\\n12 121\\n68 4489\\n132 17161\\n126 15625\\n105 10816\\n79 6084\\n124 15129\\n93 8464\\n151 22500\\n57 3136\\n13' want='100 9801\\n196 38025\\n109 11664\\n12 121\\n68 4489\\n132 17161\\n126 15625\\n105",
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 2
+        },
+        "code_sha256_16": "6c3d49bdf353c8cd",
+        "chosen": "A_base_cegis",
+        "selector_reason": "strict_pareto_cegis_promoted"
+      },
+      "C_div": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 0: got='4 9\\n17 256\\n2 1\\n56 3025' want='2 7\\n11 68\\n20250126 1\\n33 662'",
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 2
+        },
+        "code_sha256_16": "1bb9854665fe6c6e"
+      },
+      "T1": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 0: got='4 9\\n5 64\\n1 1\\n1706 3025' want='2 7\\n11 68\\n20250126 1\\n33 662'",
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 2
+        },
+        "code_sha256_16": "55f4977f1bc122eb"
+      },
+      "T2": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 0: got='4 9\\n17 256\\n2 1\\n56 3025' want='2 7\\n11 68\\n20250126 1\\n33 662'",
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 2
+        },
+        "code_sha256_16": "1bb9854665fe6c6e"
+      },
+      "T3_cd": {
+        "raw_passed": false,
+        "raw_error": "mismatch on test 0: got='4 9\\n17 256\\n2 1\\n56 3025' want='2 7\\n11 68\\n20250126 1\\n33 662'",
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2,
+        "sj_first_error": "",
+        "sj_statuses": {
+          "accepted": 2
+        },
+        "code_sha256_16": "0aa8bc6e6ad0f263"
+      }
+    }
+  },
+  "apex_candidate_regrade": {
+    "abc396_e": {
+      "A_base": {
+        "provenance": "apex_record_chosen_code",
+        "raw_hidden_passed": false,
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43
+      },
+      "B_cd": {
+        "provenance": "reused_T3_cd_record",
+        "raw_hidden_passed": false,
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43
+      },
+      "C_div": {
+        "provenance": "reused_C_div_record",
+        "raw_hidden_passed": false,
+        "regraded_passed": true,
+        "sj_passed_count": 43,
+        "sj_total_count": 43
+      }
+    },
+    "arc191_c": {
+      "A_base": {
+        "provenance": "reused_T2_record",
+        "raw_hidden_passed": false,
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2
+      },
+      "B_cd": {
+        "provenance": "reused_T3_cd_record",
+        "raw_hidden_passed": false,
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2
+      },
+      "C_div": {
+        "provenance": "reused_C_div_record",
+        "raw_hidden_passed": false,
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2
+      },
+      "A_base_cegis": {
+        "provenance": "apex_record_chosen_code",
+        "raw_hidden_passed": false,
+        "regraded_passed": true,
+        "sj_passed_count": 2,
+        "sj_total_count": 2
+      }
+    }
+  },
+  "anti_hardcoding_audit": [
+    {
+      "task_id": "arc191_c",
+      "promoted_candidate": "A_base_cegis",
+      "base_candidate": "A_base",
+      "base_provenance": "reused_T2_record",
+      "raw_passed": false,
+      "special_judge_task": true,
+      "base_public_exact_match": "0/1",
+      "anti_hardcoding": {
+        "flagged": true,
+        "reason": "rejected_hardcoding_overfit",
+        "findings": [
+          {
+            "kind": "lookup_table",
+            "file": "solution.py",
+            "line": 12,
+            "detail": "new literal table with 4 entries maps failing-test inputs to expected outputs (io_pairs=3, loose_pairs=3, key_match_fraction=0.75)",
+            "matched_literals": [
+              "11",
+              "16",
+              "3",
+              "33",
+              "55",
+              "662",
+              "68",
+              "7"
+            ]
+          }
+        ],
+        "test_literals": [
+          "11",
+          "16",
+          "20250126",
+          "3",
+          "33",
+          "4",
+          "55",
+          "662",
+          "68",
+          "7"
+        ],
+        "new_literals_matched": [
+          "11",
+          "16",
+          "3",
+          "33",
+          "55",
+          "662",
+          "68",
+          "7"
+        ],
+        "files_checked": [
+          "solution.py"
+        ],
+        "files_skipped": [],
+        "analyzers": {
+          "solution.py": "python_ast"
+        }
+      },
+      "promoted_passes_special_judge": true,
+      "gate_counterfactual": {
+        "selected": "A_base",
+        "reason": "public_tie_retained_anchor",
+        "passed": true
+      }
+    }
+  ],
+  "multi_answer_statement_scan": {
+    "flagged": [
+      {
+        "task_id": "abc396_e",
+        "special_judge": true
+      },
+      {
+        "task_id": "arc191_c",
+        "special_judge": true
+      }
+    ],
+    "uncovered_by_special_judge": []
+  }
+}

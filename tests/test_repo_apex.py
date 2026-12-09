@@ -238,7 +238,7 @@ def test_repo_apex_payload_omits_nonstandard_strata_fields(tmp_path: Path, monke
     repo = _make_sample_git_repo(tmp_path)
     seen_bodies: list[dict] = []
 
-    def _fake_post(*, base_url, api_key, body, timeout_s=180.0):
+    def _fake_post(*, base_url, api_key, body, timeout_s=180.0, caps=None, usage_sink=None, headers=None):
         seen_bodies.append(dict(body))
         return "```python\ndef test_ok():\n    assert True\n```"
 

@@ -13,6 +13,9 @@ Supports:
   - Strict checkpoint manifest & task_id integrity checks (prevents silent v1/v6 resume mixing)
   - File-backed LiveCodeBench grader (avoids Linux ARG_MAX E2BIG) + parent-side verification + float tolerance
   - Strict Pareto CEGIS + A/B cache reuse + post-selection per-candidate audit telemetry for APEX
+  - Anti-hardcoding CEGIS promotion gate (rejects test-literal lookup tables / memorised outputs)
+  - Strict reuse-cache signatures (model / seed / max_tokens / item_ids_sha256) and model-agnostic
+    `BackendCapabilities` payload sanitisation (non-looped backends never receive loop fields)
 """
 
 from __future__ import annotations
@@ -38,6 +41,8 @@ import zlib
 from typing import Any, Mapping, Sequence
 
 from ._fast_worker import run_in_worker
+from .anti_hardcoding import REJECT_REASON as ANTI_HARDCODING_REJECT_REASON, check_cegis_hardcoding_overfit
+from .backend_capabilities import KNOWN_FAMILIES, BackendCapabilities, infer_backend_capabilities, sanitize_chat_payload
 from .cross_verify_plugin import extract_python_code_block, split_pytest_functions
 
 
@@ -62,6 +67,52 @@ ARM_PRESETS: dict[str, ArmSpec] = {
 }
 
 _CODING_SUITES: frozenset[str] = frozenset({"humaneval_direct", "humaneval_think", "livecodebench"})
+
+# Default generation budget per suite (single source of truth for build_messages_for_suite + cache signatures).
+SUITE_DEFAULT_MAX_TOKENS: dict[str, int] = {
+    "humaneval_direct": 1024,
+    "humaneval_think": 8192,
+    "aime2025": 24576,
+    "gpqa_diamond": 24576,
+    "livecodebench": 24576,
+}
+
+# Looped (Qwen 3.8) APEX candidates: (candidate name, reuse arm / preset key, seed). Order = anchor first.
+APEX_LOOPED_CANDIDATES: tuple[tuple[str, str, int], ...] = (
+    ("A_base", "T2", 42),
+    ("B_cd", "T3_cd", 42),
+    ("C_div", "C_div", 101),
+)
+
+
+def apex_candidate_plan(caps: BackendCapabilities) -> list[tuple[str, str | None, ArmSpec, int]]:
+    """Return `(name, reuse_arm, spec, seed)` APEX candidates for a backend.
+
+    Looped backends keep the exact Qwen 3.8 presets (T2 anchor, T3_cd, C_div). Non-looped backends
+    diversify by temperature only (anchor 0.0 / analytical 0.35 / diverse 0.70) so candidates do not
+    collapse into duplicates once loop fields are stripped.
+    """
+    if caps.supports_loop_passes:
+        return [(nm, arm, ARM_PRESETS[arm], sd) for nm, arm, sd in APEX_LOOPED_CANDIDATES]
+    plan: list[tuple[str, str | None, ArmSpec, int]] = []
+    for prof in caps.apex_profiles()[:3]:
+        nm = str(prof["name"])
+        spec = ArmSpec(nm, None, None, 0.0, float(prof.get("temperature", 0.0)), {})
+        plan.append((nm, prof.get("reuse_arm"), spec, int(prof.get("seed", 42))))
+    if len(plan) < 3:
+        raise ValueError(f"backend {caps.model_family!r} must define >= 3 APEX candidate profiles")
+    return plan
+
+
+def arm_supported_by_backend(spec: ArmSpec, caps: BackendCapabilities) -> tuple[bool, str]:
+    """Check that an arm's loop/super/cd settings are meaningful on this backend."""
+    if spec.loop_passes is not None and spec.loop_passes > caps.max_loop_passes:
+        return False, f"loop_passes={spec.loop_passes} > max_loop_passes={caps.max_loop_passes}"
+    if spec.super_scale and not caps.supports_super_scale:
+        return False, "super_scale unsupported"
+    if spec.loop_cd_omega > 0.0 and not caps.supports_loop_cd_omega:
+        return False, "loop_cd_omega unsupported"
+    return True, ""
 
 
 def strip_thinking(text: str) -> str:
@@ -428,7 +479,11 @@ def call_openai_chat(
     arm: ArmSpec,
     seed: int = 42,
     timeout_s: float = 600.0,
+    caps: BackendCapabilities | None = None,
 ) -> dict[str, Any]:
+    """POST one chat completion; fields/headers unsupported by the backend (`caps`, inferred from
+    `model` when omitted) are stripped so non-looped servers never see `loop_passes` & co."""
+    caps = caps or infer_backend_capabilities(model)
     body: dict[str, Any] = {
         "model": model,
         "messages": list(messages),
@@ -446,7 +501,8 @@ def call_openai_chat(
     if arm.loop_cd_omega > 0.0:
         body["loop_cd_omega"] = float(arm.loop_cd_omega)
 
-    hdr = {"Content-Type": "application/json", **arm.headers}
+    body, arm_headers = sanitize_chat_payload(body, caps, headers=arm.headers)
+    hdr = {"Content-Type": "application/json", **arm_headers}
     if api_key:
         hdr["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
@@ -616,28 +672,28 @@ def build_messages_for_suite(suite: str, item: Mapping[str, Any]) -> tuple[list[
             "Return ONLY a single ```python ... ``` code block containing the complete function.\n\n"
             f"```python\n{item['prompt']}\n```"
         )
-        return [{"role": "user", "content": msg}], False, 1024
+        return [{"role": "user", "content": msg}], False, SUITE_DEFAULT_MAX_TOKENS[suite]
     if suite == "humaneval_think":
         msg = (
             "Complete the following Python function strictly according to its docstring. "
             "Return the complete function inside a single ```python ... ``` code block.\n\n"
             f"```python\n{item['prompt']}\n```"
         )
-        return [{"role": "user", "content": msg}], True, 8192
+        return [{"role": "user", "content": msg}], True, SUITE_DEFAULT_MAX_TOKENS[suite]
     if suite == "aime2025":
         msg = (
             "Solve the following math competition problem step by step. "
             "Put your final integer answer inside \\boxed{...}.\n\n"
             f"{item['problem']}"
         )
-        return [{"role": "user", "content": msg}], True, 24576
+        return [{"role": "user", "content": msg}], True, SUITE_DEFAULT_MAX_TOKENS[suite]
     if suite == "gpqa_diamond":
         msg = (
             "Answer the following multiple-choice science question carefully. "
             "Put ONLY the single final letter (A, B, C, or D) inside \\boxed{...}.\n\n"
             f"{item['question']}\n\n{item['choices_text']}"
         )
-        return [{"role": "user", "content": msg}], True, 24576
+        return [{"role": "user", "content": msg}], True, SUITE_DEFAULT_MAX_TOKENS[suite]
     if suite == "livecodebench":
         starter = f"\n\nStarter code:\n```python\n{item['starter_code']}\n```" if item.get("starter_code") else ""
         msg = (
@@ -645,7 +701,7 @@ def build_messages_for_suite(suite: str, item: Mapping[str, Any]) -> tuple[list[
             "Return ONLY the complete solution inside a single ```python ... ``` code block.\n\n"
             f"{item['question_content']}{starter}"
         )
-        return [{"role": "user", "content": msg}], True, 24576
+        return [{"role": "user", "content": msg}], True, SUITE_DEFAULT_MAX_TOKENS[suite]
     raise ValueError(suite)
 
 
@@ -665,24 +721,196 @@ def grade_suite_item(suite: str, item: Mapping[str, Any], response_text: str) ->
     raise ValueError(suite)
 
 
-def _load_reuse_cache(reuse_dir: Path, suite: str, arm_name: str) -> dict[str, dict[str, Any]]:
-    """Load prior completed records keyed by `task_id` for zero-cost APEX A/B candidate reuse."""
+CACHE_SIGNATURE_FIELDS: tuple[str, ...] = (
+    "suite", "model", "seed", "max_tokens", "lcb_sample", "item_ids_sha256", "runner_sha256",
+)
+# Fields that must match for a cached LLM output to be reusable under `strict_reuse_hash=True`.
+# `runner_sha256` is included: the runner owns the prompt templates and arm presets (loop_passes,
+# super_scale, temperature, ...), so any runner change can change what the model would generate and
+# must invalidate stale cache records. `strict_reuse_hash=False` is the explicit opt-out.
+STRICT_REUSE_FIELDS: tuple[str, ...] = (
+    "suite", "model", "seed", "max_tokens", "lcb_sample", "item_ids_sha256", "runner_sha256",
+)
+
+
+def compute_item_ids_sha256(items: Sequence[Mapping[str, Any]]) -> str:
+    return hashlib.sha256("\n".join(str(it["task_id"]) for it in items).encode("utf-8")).hexdigest()
+
+
+def compute_runner_sha256() -> str:
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+
+
+def effective_max_tokens(suite: str, max_tokens_override: int | None) -> int:
+    if max_tokens_override:
+        return int(max_tokens_override)
+    if suite not in SUITE_DEFAULT_MAX_TOKENS:
+        raise ValueError(f"Unknown suite: {suite}")
+    return SUITE_DEFAULT_MAX_TOKENS[suite]
+
+
+def build_cache_meta(
+    *,
+    suite: str,
+    model: str,
+    seed: int,
+    max_tokens: int,
+    lcb_sample: str,
+    item_ids_sha256: str,
+    runner_sha256: str,
+) -> dict[str, Any]:
+    """Canonical cache identity for one (suite, run configuration)."""
+    return {
+        "suite": str(suite),
+        "model": str(model),
+        "seed": int(seed),
+        "max_tokens": int(max_tokens),
+        "lcb_sample": str(lcb_sample) if suite == "livecodebench" else "default",
+        "item_ids_sha256": str(item_ids_sha256),
+        "runner_sha256": str(runner_sha256),
+    }
+
+
+def compute_cache_signature(meta: Mapping[str, Any]) -> str:
+    """Deterministic SHA-256 over `CACHE_SIGNATURE_FIELDS` (canonical JSON, sorted keys)."""
+    missing = [k for k in CACHE_SIGNATURE_FIELDS if k not in meta]
+    if missing:
+        raise ValueError(f"cache meta missing fields: {missing}")
+    canon = {k: meta[k] for k in CACHE_SIGNATURE_FIELDS}
+    return hashlib.sha256(json.dumps(canon, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")).hexdigest()
+
+
+def _reuse_mismatch(expected: Mapping[str, Any], got: Mapping[str, Any]) -> list[str]:
+    """Strict fields that differ (a field absent from `got` counts as a mismatch: unverifiable)."""
+    bad: list[str] = []
+    for k in STRICT_REUSE_FIELDS:
+        if k not in got:
+            bad.append(f"{k}:missing")
+        elif got[k] != expected[k]:
+            bad.append(k)
+    return bad
+
+
+def _classify_cached_record(
+    obj: Mapping[str, Any],
+    expected_meta: Mapping[str, Any],
+    expected_sig: str,
+    manifest: Mapping[str, Any] | None,
+) -> tuple[bool, str]:
+    sig = obj.get("cache_signature")
+    meta = obj.get("cache_meta")
+    if isinstance(meta, Mapping):
+        if sig is not None:
+            try:
+                recomputed = compute_cache_signature(meta)
+            except ValueError:
+                return False, "cache_meta_incomplete"
+            if recomputed != sig:
+                return False, "signature_corrupt"
+        if sig == expected_sig:
+            return True, "signature_match"
+        bad = _reuse_mismatch(expected_meta, meta)
+        if bad:
+            return False, "mismatch:" + ",".join(bad)
+        # Only reachable for a record that carries `cache_meta` but no `cache_signature`: every
+        # strict field (including `runner_sha256`) matched, so the record is verifiably current.
+        return True, "meta_match"
+    if sig is not None:
+        return (True, "signature_match") if sig == expected_sig else (False, "signature_mismatch_no_meta")
+    # Legacy record (pre-signature): fall back to the reuse dir manifest metadata.
+    if manifest is None:
+        return False, "legacy_no_manifest"
+    legacy = {
+        "suite": manifest.get("suite"),
+        "model": manifest.get("model"),
+        "seed": manifest.get("seed"),
+        "lcb_sample": manifest.get("lcb_sample"),
+        "item_ids_sha256": manifest.get("item_ids_sha256"),
+        "runner_sha256": manifest.get("runner_sha256"),
+    }
+    if "max_tokens" in manifest:
+        legacy["max_tokens"] = manifest.get("max_tokens")
+    legacy = {k: v for k, v in legacy.items() if v is not None}
+    bad = _reuse_mismatch(expected_meta, legacy)
+    if bad:
+        return False, "legacy_manifest_mismatch:" + ",".join(bad)
+    return True, "legacy_manifest_match"
+
+
+def _load_reuse_cache_checked(
+    reuse_dir: Path,
+    suite: str,
+    arm_name: str,
+    *,
+    expected_meta: Mapping[str, Any] | None,
+    strict_reuse_hash: bool = True,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Load reusable records keyed by `task_id` plus accept/reject statistics.
+
+    With `expected_meta` and `strict_reuse_hash=True`, a record is reused ONLY when its
+    `cache_signature` matches, or its `cache_meta` (or, for legacy records, the reuse dir manifest)
+    matches the current run's suite/model/seed/max_tokens/lcb_sample/item_ids_sha256/runner_sha256
+    (a runner change can change prompts/presets, so runner drift is never reused). Anything stale
+    or unverifiable is skipped (never silently reused). `strict_reuse_hash=False` restores the legacy
+    reuse-everything behaviour but still reports mismatches.
+    """
     p = reuse_dir / f"{suite}__{arm_name}.jsonl"
     out: dict[str, dict[str, Any]] = {}
+    stats: dict[str, Any] = {"accepted": 0, "rejected": 0, "reasons": {}}
     if not p.exists():
-        return out
+        return out, stats
+    expected_sig = compute_cache_signature(expected_meta) if expected_meta is not None else ""
+    manifest: dict[str, Any] | None = None
+    mpath = reuse_dir / f"manifest__{suite}.json"
+    if expected_meta is not None and mpath.exists():
+        try:
+            loaded = json.loads(mpath.read_text(encoding="utf-8"))
+            manifest = loaded if isinstance(loaded, dict) else None
+        except ValueError:
+            manifest = None
     for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
         if not ln.strip():
             continue
         try:
             obj = json.loads(ln)
-            tid = str(obj.get("task_id") or "")
-            code = str(obj.get("code") or "")
-            if tid and code.strip():
-                out[tid] = obj
         except Exception:
             continue
-    return out
+        if not isinstance(obj, dict):
+            continue
+        tid = str(obj.get("task_id") or "")
+        code = str(obj.get("code") or "")
+        if not (tid and code.strip()):
+            continue
+        if expected_meta is None:
+            out[tid] = obj
+            stats["accepted"] += 1
+            continue
+        ok, why = _classify_cached_record(obj, expected_meta, expected_sig, manifest)
+        stats["reasons"][why] = stats["reasons"].get(why, 0) + 1
+        if ok or not strict_reuse_hash:
+            out[tid] = obj
+            stats["accepted"] += 1
+        else:
+            stats["rejected"] += 1
+    return out, stats
+
+
+def _load_reuse_cache(
+    reuse_dir: Path,
+    suite: str,
+    arm_name: str,
+    *,
+    expected_meta: Mapping[str, Any] | None = None,
+    strict_reuse_hash: bool = True,
+) -> dict[str, dict[str, Any]]:
+    """Load prior completed records keyed by `task_id` for zero-cost APEX A/B candidate reuse.
+
+    Without `expected_meta` this keeps the legacy unchecked behaviour; see `_load_reuse_cache_checked`.
+    """
+    cache, _ = _load_reuse_cache_checked(
+        reuse_dir, suite, arm_name, expected_meta=expected_meta, strict_reuse_hash=strict_reuse_hash
+    )
+    return cache
 
 
 def run_single_item_apex_coding(
@@ -694,25 +922,24 @@ def run_single_item_apex_coding(
     api_key: str,
     max_tokens_override: int | None = None,
     reuse_caches: Mapping[str, Mapping[str, dict[str, Any]]] | None = None,
+    caps: BackendCapabilities | None = None,
+    anti_hardcoding: bool = True,
 ) -> dict[str, Any]:
     """Zero-leakage 3-candidate APEX verification for standalone coding items (HumanEval+ / LiveCodeBench)."""
     if suite not in _CODING_SUITES:
         raise ValueError(f"APEX arm is only supported on coding suites {sorted(_CODING_SUITES)}, got {suite!r}")
 
+    caps = caps or infer_backend_capabilities(model)
     msgs, think, default_max = build_messages_for_suite(suite, item)
     max_tok = max_tokens_override or default_max
-    cands = [
-        ("A_base", "T2", ARM_PRESETS["T2"], 42),
-        ("B_cd", "T3_cd", ARM_PRESETS["T3_cd"], 42),
-        ("C_div", "C_div", ARM_PRESETS["C_div"], 101),
-    ]
+    cands = apex_candidate_plan(caps)
     outs: list[tuple[str, dict[str, Any], bool]] = []
     tot_tokens = 0
     tot_wall = 0.0
     tid = str(item["task_id"])
 
     for nm, arm_key, spec, sd in cands:
-        cached = (reuse_caches or {}).get(arm_key, {}).get(tid)
+        cached = (reuse_caches or {}).get(arm_key, {}).get(tid) if arm_key else None
         if cached and str(cached.get("code") or "").strip():
             reused_resp = {
                 "text": f"```python\n{cached['code']}\n```",
@@ -726,7 +953,7 @@ def run_single_item_apex_coding(
         else:
             r = call_openai_chat(
                 base_url=base_url, model=model, api_key=api_key,
-                messages=msgs, max_tokens=max_tok, enable_thinking=think, arm=spec, seed=sd,
+                messages=msgs, max_tokens=max_tok, enable_thinking=think, arm=spec, seed=sd, caps=caps,
             )
             tot_tokens += r["tokens"]
             tot_wall += r["wall_s"]
@@ -734,6 +961,7 @@ def run_single_item_apex_coding(
 
     selector_reason = "anchor_default"
     pub_scores: dict[str, int] = {}
+    cegis_meta: dict[str, Any] = {"attempted": False}
 
     if suite in ("humaneval_direct", "humaneval_think"):
         test_prompt = (
@@ -745,7 +973,7 @@ def run_single_item_apex_coding(
         tgen = call_openai_chat(
             base_url=base_url, model=model, api_key=api_key,
             messages=[{"role": "user", "content": test_prompt}],
-            max_tokens=1536, enable_thinking=False, arm=ARM_PRESETS["T2"], seed=42,
+            max_tokens=1536, enable_thinking=False, arm=ARM_PRESETS["T2"], seed=42, caps=caps,
         )
         tot_tokens += tgen["tokens"]
         tot_wall += tgen["wall_s"]
@@ -807,7 +1035,7 @@ def run_single_item_apex_coding(
             rep_resp = call_openai_chat(
                 base_url=base_url, model=model, api_key=api_key,
                 messages=[{"role": "user", "content": cegis_msg}],
-                max_tokens=min(max_tok, 12288), enable_thinking=True, arm=ARM_PRESETS["T2"], seed=77,
+                max_tokens=min(max_tok, 12288), enable_thinking=True, arm=ARM_PRESETS["T2"], seed=77, caps=caps,
             )
             tot_tokens += rep_resp["tokens"]
             tot_wall += rep_resp["wall_s"]
@@ -819,12 +1047,33 @@ def run_single_item_apex_coding(
             pub_reports[cegis_nm] = rep_eval
             # Strict Pareto Gate: zero regressions on previously passing public tests AND strict pass increase!
             zero_reg = (len(rep_mask) == len(best_mask)) and all(rep_mask[k] for k, ok in enumerate(best_mask) if ok)
-            if zero_reg and rep_pc > scores[best_nm]:
+            pareto_ok = zero_reg and rep_pc > scores[best_nm]
+            cegis_meta = {"attempted": True, "base": best_nm, "pareto_ok": pareto_ok}
+            # Anti-hardcoding gate: reject repairs that memorise the failing public examples
+            # (e.g. `special = {3: (2, 7), 16: (11, 68), ...}` lookup tables).
+            if pareto_ok and anti_hardcoding:
+                failing_pub = [
+                    {"input": str(tc.get("input", "")), "expected": str(tc.get("output", ""))}
+                    for k, tc in enumerate(pub_tests) if k < len(best_mask) and not best_mask[k]
+                ] or [{"input": fail_case.get("input", ""), "expected": fail_case.get("expected", "")}]
+                verdict = check_cegis_hardcoding_overfit(
+                    {"solution.py": best_code},
+                    {"solution.py": extract_python_code_block(strip_thinking(rep_resp["text"]))},
+                    failing_pub,
+                )
+                cegis_meta["anti_hardcoding"] = verdict.to_dict()
+                if verdict.flagged:
+                    pareto_ok = False
+                    cegis_meta["reason"] = ANTI_HARDCODING_REJECT_REASON
+            if pareto_ok:
                 scores[cegis_nm] = rep_pc
                 outs.append((cegis_nm, rep_resp, False))
                 selector_reason = "strict_pareto_cegis_promoted"
+                cegis_meta["reason"] = "strict_pareto_cegis_promoted"
             else:
                 scores[cegis_nm] = -1  # recorded as rejected
+                cegis_meta.setdefault("reason", "rejected_pareto_gate")
+            cegis_meta["promoted"] = pareto_ok
 
         # Step 3: Deduplicated edge-input consensus voting ONLY when >=3 DISTINCT code candidates tie
         top_pub = max(scores[nm] for nm, _, _ in outs)
@@ -850,7 +1099,7 @@ def run_single_item_apex_coding(
                 egen = call_openai_chat(
                     base_url=base_url, model=model, api_key=api_key,
                     messages=[{"role": "user", "content": edge_prompt}],
-                    max_tokens=1024, enable_thinking=False, arm=ARM_PRESETS["T2"], seed=42,
+                    max_tokens=1024, enable_thinking=False, arm=ARM_PRESETS["T2"], seed=42, caps=caps,
                 )
                 tot_tokens += egen["tokens"]
                 tot_wall += egen["wall_s"]
@@ -922,9 +1171,11 @@ def run_single_item_apex_coding(
         "platform": item.get("platform", ""),
         "difficulty": item.get("difficulty", ""),
         "arm": "apex",
+        "backend_family": caps.model_family,
         "chosen": chosen_nm,
         "selector_reason": selector_reason,
         "scores": scores,
+        "cegis": cegis_meta,
         "candidate_audit": candidate_audit,
         "passed": passed,
         "error": err,
@@ -984,13 +1235,18 @@ def _validate_or_write_manifest(
     seed: int,
     base_url: str,
     model: str,
-) -> None:
-    """Lock suite item_ids_sha256 in out_dir/run_manifest.json to prevent silent cross-split resumption."""
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Lock suite item_ids_sha256 in out_dir/manifest__<suite>.json to prevent silent cross-split resumption.
+
+    When `max_tokens` is known, the manifest also records the deterministic `cache_signature` used by
+    strict reuse-cache validation. Returns the effective (existing or newly written) manifest.
+    """
     ids = [str(it["task_id"]) for it in items]
-    ids_hash = hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()
-    runner_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+    ids_hash = compute_item_ids_sha256(items)
+    runner_hash = compute_runner_sha256()
     mpath = out_dir / f"manifest__{suite}.json"
-    cur = {
+    cur: dict[str, Any] = {
         "suite": suite,
         "lcb_sample": lcb_sample if suite == "livecodebench" else "default",
         "seed": seed,
@@ -1001,6 +1257,13 @@ def _validate_or_write_manifest(
         "base_url": base_url,
         "model": model,
     }
+    if max_tokens is not None:
+        meta = build_cache_meta(
+            suite=suite, model=model, seed=seed, max_tokens=int(max_tokens), lcb_sample=lcb_sample,
+            item_ids_sha256=ids_hash, runner_sha256=runner_hash,
+        )
+        cur["max_tokens"] = int(max_tokens)
+        cur["cache_signature"] = compute_cache_signature(meta)
     if mpath.exists():
         prev = json.loads(mpath.read_text(encoding="utf-8"))
         if prev.get("item_ids_sha256") != ids_hash:
@@ -1009,8 +1272,16 @@ def _validate_or_write_manifest(
                 f"(first={prev.get('first_10_ids', [])[:3]}) != current {ids_hash} (first={ids[:3]}). "
                 "Refusing to mix incompatible runs in the same --out directory."
             )
-    else:
-        mpath.write_text(json.dumps(cur, indent=2, ensure_ascii=False), encoding="utf-8")
+        drift = [k for k in ("model", "seed", "max_tokens") if k in prev and k in cur and prev[k] != cur[k]]
+        if drift:
+            print(
+                f"[UPSTREAM][WARN] {mpath.name}: this run differs from the manifest on {drift}; per-record "
+                "cache_signature fields keep provenance unambiguous.",
+                flush=True,
+            )
+        return prev
+    mpath.write_text(json.dumps(cur, indent=2, ensure_ascii=False), encoding="utf-8")
+    return cur
 
 
 def run_suite_arm(
@@ -1027,9 +1298,20 @@ def run_suite_arm(
     lcb_sample: str = "head",
     seed: int = 42,
     reuse_dir: Path | None = None,
+    strict_reuse_hash: bool = True,
+    backend_caps: BackendCapabilities | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    _validate_or_write_manifest(out_dir, suite, items, lcb_sample=lcb_sample, seed=seed, base_url=base_url, model=model)
+    caps = backend_caps or infer_backend_capabilities(model)
+    max_tok_eff = effective_max_tokens(suite, max_tokens_override)
+    cache_meta = build_cache_meta(
+        suite=suite, model=model, seed=seed, max_tokens=max_tok_eff, lcb_sample=lcb_sample,
+        item_ids_sha256=compute_item_ids_sha256(items), runner_sha256=compute_runner_sha256(),
+    )
+    cache_sig = compute_cache_signature(cache_meta)
+    _validate_or_write_manifest(
+        out_dir, suite, items, lcb_sample=lcb_sample, seed=seed, base_url=base_url, model=model, max_tokens=max_tok_eff
+    )
     jsonl_path = out_dir / f"{suite}__{arm_name}.jsonl"
     done = load_completed_indices(jsonl_path, expected_items=items)
     _ensure_trailing_newline(jsonl_path)
@@ -1037,32 +1319,48 @@ def run_suite_arm(
     write_lock = threading.Lock()
 
     reuse_caches: dict[str, dict[str, dict[str, Any]]] = {}
+    reuse_stats: dict[str, dict[str, Any]] = {}
     if arm_name == "apex":
         rdir = reuse_dir or out_dir
-        for rk in ("T2", "T3_cd", "C_div"):
-            c = _load_reuse_cache(rdir, suite, rk)
+        reuse_arms = [rk for _nm, rk, _spec, _sd in apex_candidate_plan(caps) if rk]
+        for rk in reuse_arms:
+            c, st = _load_reuse_cache_checked(
+                rdir, suite, rk, expected_meta=cache_meta, strict_reuse_hash=strict_reuse_hash
+            )
+            reuse_stats[rk] = st
             if c:
                 reuse_caches[rk] = c
 
     print(
         f"[UPSTREAM] suite={suite} arm={arm_name} total={len(items)} resumed={len(done)} pending={len(pending)} "
-        f"conc={concurrency} reuse={ {k: len(v) for k, v in reuse_caches.items()} }",
+        f"conc={concurrency} backend={caps.model_family} reuse={ {k: len(v) for k, v in reuse_caches.items()} }",
         flush=True,
     )
+    for rk, st in reuse_stats.items():
+        if st["accepted"] or st["rejected"]:
+            print(
+                f"[UPSTREAM][REUSE] arm={rk} accepted={st['accepted']} rejected={st['rejected']} "
+                f"reasons={st['reasons']} strict={strict_reuse_hash}",
+                flush=True,
+            )
 
     def _work(item: dict[str, Any]) -> dict[str, Any]:
         if arm_name == "apex":
-            return run_single_item_apex_coding(
+            rec = run_single_item_apex_coding(
                 suite, item, base_url=base_url, model=model, api_key=api_key,
                 max_tokens_override=max_tokens_override,
                 reuse_caches=reuse_caches,
+                caps=caps,
             )
+            rec["cache_signature"] = cache_sig
+            rec["cache_meta"] = dict(cache_meta)
+            return rec
         spec = ARM_PRESETS[arm_name]
         msgs, think, default_max = build_messages_for_suite(suite, item)
         r = call_openai_chat(
             base_url=base_url, model=model, api_key=api_key,
             messages=msgs, max_tokens=max_tokens_override or default_max,
-            enable_thinking=think, arm=spec, seed=seed,
+            enable_thinking=think, arm=spec, seed=seed, caps=caps,
         )
         passed, err = grade_suite_item(suite, item, r["text"])
         return {
@@ -1083,6 +1381,9 @@ def run_suite_arm(
             "content": r["content"][-4000:] if suite in ("aime2025", "gpqa_diamond") else "",
             "code": extract_python_code_block(strip_thinking(r["text"])) if suite in _CODING_SUITES else "",
             "text": r["text"][:4000],
+            "backend_family": caps.model_family,
+            "cache_signature": cache_sig,
+            "cache_meta": dict(cache_meta),
         }
 
     if pending:
@@ -1113,7 +1414,7 @@ def run_suite_arm(
     passed = sum(1 for r in ordered if r["passed"])
     tot_tok = sum(r["tokens"] for r in ordered)
     tot_wall = sum(r["wall_s"] for r in ordered)
-    caps = sum(1 for r in ordered if r.get("finish") == "length")
+    length_caps = sum(1 for r in ordered if r.get("finish") == "length")
     return {
         "suite": suite,
         "arm": arm_name,
@@ -1123,7 +1424,7 @@ def run_suite_arm(
         "mean_tokens": round(tot_tok / max(1, n), 1),
         "total_wall_s": round(tot_wall, 1),
         "mean_tok_s": round(tot_tok / max(tot_wall, 1e-6), 1),
-        "length_caps": caps,
+        "length_caps": length_caps,
     }
 
 
@@ -1139,6 +1440,10 @@ def main() -> None:
                     help="LiveCodeBench v6 sampling: 'head' (sequential) or 'stratified40' (unused 135 -> 40 AtCoder+LeetCode)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--reuse-dir", type=Path, default=None, help="Optional dir containing prior T2/T3_cd JSONLs for APEX reuse")
+    ap.add_argument("--no-strict-reuse-hash", action="store_true",
+                    help="Reuse cached APEX candidates even when cache_signature/model/seed/max_tokens/item ids mismatch (NOT recommended)")
+    ap.add_argument("--backend-family", default="auto", choices=("auto", *KNOWN_FAMILIES),
+                    help="Backend capability family (default auto: infer from --model)")
     ap.add_argument("--concurrency", type=int, default=1)
     ap.add_argument("--max-tokens", type=int, default=0, help="Optional max_tokens override")
     ap.add_argument("--out", type=Path, required=True)
@@ -1153,6 +1458,16 @@ def main() -> None:
                 raise ValueError(f"Unsupported suite/arm combination: suite={s!r} with arm='apex'")
             if a != "apex" and a not in ARM_PRESETS:
                 raise ValueError(f"Unknown arm: {a!r}. Available: {sorted(ARM_PRESETS) + ['apex']}")
+
+    caps = infer_backend_capabilities(args.model, explicit={"model_family": args.backend_family})
+    for a in arms:
+        if a != "apex":
+            ok, why = arm_supported_by_backend(ARM_PRESETS[a], caps)
+            if not ok:
+                raise ValueError(
+                    f"Arm {a!r} is not meaningful on backend family {caps.model_family!r} ({why}); "
+                    "use T1/proxy_default/apex or pass --backend-family explicitly."
+                )
 
     max_tok_ov = args.max_tokens if args.max_tokens > 0 else None
 
@@ -1169,6 +1484,8 @@ def main() -> None:
                 lcb_sample=args.lcb_sample,
                 seed=args.seed,
                 reuse_dir=args.reuse_dir,
+                strict_reuse_hash=not args.no_strict_reuse_hash,
+                backend_caps=caps,
             )
             (args.out / "summary.json").write_text(
                 json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8"

@@ -237,3 +237,188 @@ def test_lcb_apex_strict_pareto_cegis_and_2way_tie_skip(monkeypatch):
     assert res["candidate_audit"]["A_base_cegis"]["hidden_passed"] is True
 
 
+
+
+# --------------------------------------------------------------------------------------------------
+# Strict reuse-cache signatures (cache_signature over suite/model/seed/max_tokens/lcb_sample/item ids/runner)
+# --------------------------------------------------------------------------------------------------
+
+_SIG_ITEMS = [{"i": 0, "task_id": "abc1"}, {"i": 1, "task_id": "abc2"}]
+
+
+def _meta(**over):
+    from fn_adapter.upstream_bench_runner import build_cache_meta, compute_item_ids_sha256
+
+    base = dict(suite="livecodebench", model="qwen3.8-flash-next-iq3_s", seed=42, max_tokens=24576,
+                lcb_sample="stratified40", item_ids_sha256=compute_item_ids_sha256(_SIG_ITEMS), runner_sha256="r1")
+    base.update(over)
+    return build_cache_meta(**base)
+
+
+def _write_cache(path: Path, records: list[dict]) -> None:
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+
+def test_cache_signature_is_deterministic_and_field_sensitive():
+    import pytest
+    from fn_adapter.upstream_bench_runner import CACHE_SIGNATURE_FIELDS, compute_cache_signature
+
+    m = _meta()
+    sig = compute_cache_signature(m)
+    assert sig == compute_cache_signature(dict(reversed(list(m.items()))))  # key order irrelevant
+    assert len(sig) == 64 and int(sig, 16) >= 0
+    variants = {
+        "suite": "humaneval_think", "model": "Qwen4-35B-A3B", "seed": 43, "max_tokens": 12288,
+        "lcb_sample": "head", "item_ids_sha256": "0" * 64, "runner_sha256": "r2",
+    }
+    assert set(variants) == set(CACHE_SIGNATURE_FIELDS)
+    for k, v in variants.items():
+        assert compute_cache_signature({**m, k: v}) != sig, k
+    with pytest.raises(ValueError, match="missing fields"):
+        compute_cache_signature({k: v for k, v in m.items() if k != "max_tokens"})
+    # Non-LiveCodeBench suites normalise lcb_sample so `--lcb-sample` cannot fragment their caches.
+    assert _meta(suite="humaneval_think", lcb_sample="stratified40")["lcb_sample"] == "default"
+
+
+def test_strict_reuse_accepts_only_matching_records(tmp_path: Path):
+    from fn_adapter.upstream_bench_runner import _load_reuse_cache, _load_reuse_cache_checked, compute_cache_signature
+
+    cur = _meta()
+    good = {"task_id": "ok_sig", "code": "print(1)", "cache_meta": cur, "cache_signature": compute_cache_signature(cur)}
+    drift_meta = _meta(runner_sha256="older_runner")
+    drift = {"task_id": "runner_drift", "code": "print(1)", "cache_meta": drift_meta, "cache_signature": compute_cache_signature(drift_meta)}
+    bad = {}
+    for field, val in (("model", "other-model"), ("seed", 7), ("max_tokens", 8192), ("item_ids_sha256", "f" * 64), ("lcb_sample", "head")):
+        mm = _meta(**{field: val})
+        bad[field] = {"task_id": f"bad_{field}", "code": "print(1)", "cache_meta": mm, "cache_signature": compute_cache_signature(mm)}
+    corrupt = {"task_id": "corrupt", "code": "print(1)", "cache_meta": cur, "cache_signature": "0" * 64}
+    legacy = {"task_id": "legacy", "code": "print(1)"}
+    _write_cache(tmp_path / "livecodebench__T2.jsonl", [good, drift, *bad.values(), corrupt, legacy])
+
+    cache, stats = _load_reuse_cache_checked(tmp_path, "livecodebench", "T2", expected_meta=cur, strict_reuse_hash=True)
+    # Phase-A audit P1-1: runner drift (prompt/preset changes) is NOT reusable under strict mode.
+    assert set(cache) == {"ok_sig"}
+    assert stats["accepted"] == 1 and stats["rejected"] == 8
+    assert stats["reasons"]["signature_match"] == 1 and stats["reasons"]["mismatch:runner_sha256"] == 1
+    assert "meta_match_runner_drift" not in stats["reasons"]
+    for field in bad:
+        assert stats["reasons"][f"mismatch:{field}"] == 1
+    assert stats["reasons"]["signature_corrupt"] == 1 and stats["reasons"]["legacy_no_manifest"] == 1
+
+    # Non-strict keeps the legacy reuse-everything behaviour but still reports reasons.
+    loose, loose_stats = _load_reuse_cache_checked(tmp_path, "livecodebench", "T2", expected_meta=cur, strict_reuse_hash=False)
+    assert len(loose) == 9 and loose_stats["rejected"] == 0 and loose_stats["reasons"]["mismatch:model"] == 1
+    # Legacy call signature (no expected meta) is unchanged.
+    assert len(_load_reuse_cache(tmp_path, "livecodebench", "T2")) == 9
+
+
+def test_strict_reuse_legacy_records_use_manifest_metadata(tmp_path: Path):
+    from fn_adapter.upstream_bench_runner import _load_reuse_cache
+
+    cur = _meta()
+    _write_cache(tmp_path / "livecodebench__T3_cd.jsonl", [{"task_id": "abc1", "code": "print(2)"}])
+    manifest = {"suite": "livecodebench", "lcb_sample": "stratified40", "seed": 42, "model": cur["model"],
+                "item_ids_sha256": cur["item_ids_sha256"], "runner_sha256": cur["runner_sha256"]}
+    mpath = tmp_path / "manifest__livecodebench.json"
+    # Phase-2 style manifest without max_tokens -> unverifiable -> refused in strict mode.
+    mpath.write_text(json.dumps(manifest), encoding="utf-8")
+    assert _load_reuse_cache(tmp_path, "livecodebench", "T3_cd", expected_meta=cur) == {}
+    assert len(_load_reuse_cache(tmp_path, "livecodebench", "T3_cd", expected_meta=cur, strict_reuse_hash=False)) == 1
+    mpath.write_text(json.dumps({**manifest, "max_tokens": 24576}), encoding="utf-8")
+    assert set(_load_reuse_cache(tmp_path, "livecodebench", "T3_cd", expected_meta=cur)) == {"abc1"}
+    mpath.write_text(json.dumps({**manifest, "max_tokens": 24576, "model": "Qwen4-35B-A3B"}), encoding="utf-8")
+    assert _load_reuse_cache(tmp_path, "livecodebench", "T3_cd", expected_meta=cur) == {}
+    # Legacy manifest written by an older runner (or without any runner hash) is refused in strict mode.
+    mpath.write_text(json.dumps({**manifest, "max_tokens": 24576, "runner_sha256": "older_runner"}), encoding="utf-8")
+    assert _load_reuse_cache(tmp_path, "livecodebench", "T3_cd", expected_meta=cur) == {}
+    no_runner = {k: v for k, v in manifest.items() if k != "runner_sha256"}
+    mpath.write_text(json.dumps({**no_runner, "max_tokens": 24576}), encoding="utf-8")
+    assert _load_reuse_cache(tmp_path, "livecodebench", "T3_cd", expected_meta=cur) == {}
+    assert len(_load_reuse_cache(tmp_path, "livecodebench", "T3_cd", expected_meta=cur, strict_reuse_hash=False)) == 1
+
+
+def test_strict_reuse_rejects_runner_sha256_drift_regression(tmp_path: Path):
+    """Phase-A audit P1-1: a `runner_sha256` change (prompt / arm preset edits) must invalidate every
+    cached record under `strict_reuse_hash=True`, whether identified by signature or by bare cache_meta."""
+    from fn_adapter.upstream_bench_runner import (
+        STRICT_REUSE_FIELDS,
+        _classify_cached_record,
+        _load_reuse_cache_checked,
+        compute_cache_signature,
+    )
+
+    assert "runner_sha256" in STRICT_REUSE_FIELDS
+    cur = _meta(runner_sha256="runner_new")
+    old_meta = _meta(runner_sha256="runner_old")
+    with_sig = {"task_id": "sig", "code": "print(1)", "cache_meta": old_meta, "cache_signature": compute_cache_signature(old_meta)}
+    meta_only = {"task_id": "meta_only", "code": "print(1)", "cache_meta": old_meta}
+    fresh_meta_only = {"task_id": "fresh", "code": "print(1)", "cache_meta": cur}
+    for rec in (with_sig, meta_only):
+        ok, why = _classify_cached_record(rec, cur, compute_cache_signature(cur), None)
+        assert ok is False and why == "mismatch:runner_sha256"
+    ok, why = _classify_cached_record(fresh_meta_only, cur, compute_cache_signature(cur), None)
+    assert ok is True and why == "meta_match"
+
+    _write_cache(tmp_path / "livecodebench__T2.jsonl", [with_sig, meta_only, fresh_meta_only])
+    cache, stats = _load_reuse_cache_checked(tmp_path, "livecodebench", "T2", expected_meta=cur, strict_reuse_hash=True)
+    assert set(cache) == {"fresh"} and stats["rejected"] == 2
+    loose, _ = _load_reuse_cache_checked(tmp_path, "livecodebench", "T2", expected_meta=cur, strict_reuse_hash=False)
+    assert set(loose) == {"sig", "meta_only", "fresh"}
+
+
+def _lcb_items():
+    return [{
+        "i": 0, "task_id": "lcb_sig_1", "platform": "atcoder", "difficulty": "easy",
+        "question_content": "Print input + 1.", "starter_code": "",
+        "public_test_cases": json.dumps([{"input": "1\n", "output": "2\n", "testtype": "stdin"}]),
+        "private_test_cases": json.dumps([{"input": "41\n", "output": "42\n", "testtype": "stdin"}]),
+    }]
+
+
+def test_run_suite_arm_writes_signatures_and_apex_refuses_stale_model_cache(tmp_path: Path, monkeypatch):
+    import fn_adapter.upstream_bench_runner as ubr
+
+    calls: list[tuple[str, str]] = []
+
+    def _fake_chat(**kw):
+        calls.append((kw["arm"].name, kw["model"]))
+        return {"text": "```python\nprint(int(input()) + 1)\n```", "content": "", "finish": "stop", "tokens": 5, "prompt_tokens": 1, "wall_s": 0.1}
+
+    monkeypatch.setattr(ubr, "call_openai_chat", _fake_chat)
+    items = _lcb_items()
+    model = "qwen3.8-flash-next-iq3_s"
+    out = tmp_path / "run"
+    for arm in ("T2", "T3_cd", "C_div"):
+        ubr.run_suite_arm("livecodebench", arm, items, base_url="http://x", model=model, api_key="", out_dir=out, lcb_sample="stratified40")
+    rec = json.loads((out / "livecodebench__T2.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    manifest = json.loads((out / "manifest__livecodebench.json").read_text(encoding="utf-8"))
+    assert rec["cache_signature"] == manifest["cache_signature"] == ubr.compute_cache_signature(rec["cache_meta"])
+    assert rec["cache_meta"]["max_tokens"] == manifest["max_tokens"] == 24576
+    assert rec["cache_meta"]["model"] == model and rec["backend_family"] == "qwen38_looped"
+
+    # Same config -> APEX reuses all three candidates (no candidate LLM calls).
+    calls.clear()
+    res = ubr.run_suite_arm("livecodebench", "apex", items, base_url="http://x", model=model, api_key="", out_dir=out, lcb_sample="stratified40")
+    assert calls == [] and res["passed"] == 1
+    apex_rec = json.loads((out / "livecodebench__apex.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert all(v["reused"] for v in apex_rec["candidate_audit"].values())
+    assert apex_rec["cache_signature"] == rec["cache_signature"]
+
+    # Different model reading the same reuse dir -> stale caches refused, all candidates regenerated.
+    calls.clear()
+    ubr.run_suite_arm("livecodebench", "apex", items, base_url="http://x", model="qwen3.8-flash-next-iq3_s-v2", api_key="",
+                      out_dir=tmp_path / "run_v2", lcb_sample="stratified40", reuse_dir=out)
+    assert [c[0] for c in calls] == ["T2", "T3_cd", "C_div"]
+    v2 = json.loads((tmp_path / "run_v2" / "livecodebench__apex.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert not any(v["reused"] for v in v2["candidate_audit"].values())
+
+    # Different max_tokens -> refused too; opting out of strictness restores legacy reuse.
+    calls.clear()
+    ubr.run_suite_arm("livecodebench", "apex", items, base_url="http://x", model=model, api_key="",
+                      out_dir=tmp_path / "run_mt", lcb_sample="stratified40", reuse_dir=out, max_tokens_override=4096)
+    assert [c[0] for c in calls] == ["T2", "T3_cd", "C_div"]
+    calls.clear()
+    ubr.run_suite_arm("livecodebench", "apex", items, base_url="http://x", model=model, api_key="",
+                      out_dir=tmp_path / "run_loose", lcb_sample="stratified40", reuse_dir=out, max_tokens_override=4096,
+                      strict_reuse_hash=False)
+    assert calls == []

@@ -27,9 +27,11 @@ from pathlib import Path
 from collections import OrderedDict
 from typing import Any, Dict, Optional
 
+from .backend_capabilities import KNOWN_FAMILIES, infer_backend_capabilities
 from .proxy import (
-    ProxyPolicyConfig, ProxyTelemetry, _apply_tool_request_policy, apply_request_policy,
-    repair_arguments, repair_tool_call_arguments, request_allows_tools, tool_parameter_schemas,
+    ProxyPolicyConfig, ProxyTelemetry, _apply_tool_request_policy, apply_backend_sanitization,
+    apply_request_policy, enforce_omit_loop_passes, repair_arguments, repair_tool_call_arguments,
+    request_allows_tools, resolve_backend_caps, tool_parameter_schemas,
 )
 
 RAW_HEADER = "X-FN-Raw-Scope"
@@ -174,6 +176,7 @@ class ProxyState:
             "repaired_tool_calls": 0,
             "adaptive_error_boosts": 0,
             "apex_verify_calls": 0,
+            "backend_fields_stripped": 0,
         }
 
     def _expire_raw(self, now):
@@ -207,6 +210,25 @@ class ProxyState:
         self.trace_log.parent.mkdir(parents=True, exist_ok=True)
         with self.lock, self.trace_log.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _apex_backend_kwargs(payload: Dict[str, Any], policy: ProxyPolicyConfig, model: str) -> Dict[str, Any]:
+    """Backend caps for proxy-initiated APEX calls: explicit payload family (`auto` = infer from the
+    model id) > proxy policy caps (`--backend-family`) > inference from the model id.
+
+    `--omit-loop-passes` (`policy.omit_loop_passes`) is enforced on top of EVERY branch, including a
+    payload `"backend_family": "auto"` with an unknown alias model (which would otherwise infer the
+    legacy looped default), so loop fields can never leak. Raises `ValueError` on an unknown family.
+    """
+    fam = payload.get("backend_family")
+    if isinstance(fam, str) and fam.strip():
+        f = fam.strip().lower()
+        caps = infer_backend_capabilities(model, explicit=None if f == "auto" else {"model_family": f})
+    else:
+        caps = resolve_backend_caps({"model": model}, policy)
+    if policy.omit_loop_passes:
+        caps = enforce_omit_loop_passes(caps)
+    return {"backend_caps": caps}
 
 
 def make_handler(state: ProxyState):
@@ -289,20 +311,30 @@ def make_handler(state: ProxyState):
             tel = ProxyTelemetry()
             scope = schemas = None
             mod_bytes = raw_body
+            policy_applied = False
             if tools_allowed and state.policy.enabled:
                 messages = req_json.get("messages") or []
                 if isinstance(messages, list) and all(isinstance(m, dict) for m in messages):
                     mod_req, tel = _apply_tool_request_policy(req_json, state.policy, headers=self.headers,
                                                               retain_raw=retain)
+                    policy_applied = True
                     schemas = tool_parameter_schemas(req_json["tools"])
                     scope = state.publish_raw(entries, total)
                     if mod_req != req_json:
                         mod_bytes = json.dumps(mod_req, ensure_ascii=True).encode("utf-8")
             elif state.policy.enabled and state.policy.plain_default_loop_passes is not None:
                 mod_req, tel = apply_request_policy(req_json, state.policy, headers=self.headers)
+                policy_applied = True
                 if mod_req != req_json:
                     mod_bytes = json.dumps(mod_req, ensure_ascii=True).encode("utf-8")
+            if not policy_applied:
+                # Passthrough requests still must not leak unsupported loop fields to non-looped upstreams.
+                san_req, gone = apply_backend_sanitization(req_json, state.policy, tel)
+                if gone:
+                    mod_bytes = json.dumps(san_req, ensure_ascii=True).encode("utf-8")
             with state.lock:
+                if tel.stripped_backend_fields:
+                    state.stats["backend_fields_stripped"] += 1
                 state.stats["requests_total"] += 1
                 if tools_allowed:
                     state.stats["requests_agent"] += 1
@@ -394,12 +426,19 @@ def make_handler(state: ProxyState):
             gen_src = payload.get("generated_test_source")
             model = str(payload.get("model") or "qwen3.8-flash-next-iq3_s-dual")
             api_key = state.api_key
+            try:
+                caps = _apex_backend_kwargs(payload, state.policy, model)["backend_caps"]
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
             if not isinstance(gen_src, str) or not gen_src.strip():
                 s1 = generate_spec_tests_via_http(
-                    task, base_url=state.upstream_url, model=model, api_key=api_key, seed=42, temperature=0.0
+                    task, base_url=state.upstream_url, model=model, api_key=api_key, seed=42, temperature=0.0,
+                    caps=caps,
                 )
                 s2 = generate_metamorphic_tests_via_http(
-                    task, base_url=state.upstream_url, model=model, api_key=api_key, seed=101, temperature=0.35
+                    task, base_url=state.upstream_url, model=model, api_key=api_key, seed=101, temperature=0.35,
+                    caps=caps,
                 )
                 suites = combine_split_test_suites([("spec", s1), ("meta", s2)])
                 gen_src = "\n\n".join(src for _, src in suites)
@@ -407,7 +446,7 @@ def make_handler(state: ProxyState):
             diff_gen = None
             if payload.get("enable_differential", True) and not payload.get("generated_test_source"):
                 diff_gen = lambda e1, e2: generate_differential_tests_via_http(
-                    task, e1, e2, base_url=state.upstream_url, model=model, api_key=api_key
+                    task, e1, e2, base_url=state.upstream_url, model=model, api_key=api_key, caps=caps
                 )
 
             decision, diff_meta = select_best_candidate_apex(
@@ -455,6 +494,12 @@ def make_handler(state: ProxyState):
             if not cands:
                 self._send_json(400, {"error": "no valid candidate objects"})
                 return
+            repo_model = str(payload.get("model") or "qwen3.8-flash-next-iq3_s-dual")
+            raw_lang = payload.get("language")
+            if raw_lang is not None and not isinstance(raw_lang, str):
+                self._send_json(400, {"error": "`language` must be a string when provided"})
+                return
+            lang_kw: dict[str, Any] = {"language": raw_lang.strip()} if raw_lang and raw_lang.strip() else {}
             try:
                 res = verify_repo_candidates(
                     repo_dir,
@@ -463,12 +508,15 @@ def make_handler(state: ProxyState):
                     test_cmd=payload.get("test_cmd") or "pytest -q",
                     context_files=list(payload.get("context_files") or ()),
                     base_url=state.upstream_url,
-                    model=str(payload.get("model") or "qwen3.8-flash-next-iq3_s-dual"),
+                    model=repo_model,
                     api_key=state.api_key,
                     generated_test_source=payload.get("generated_test_source"),
                     enable_differential=bool(payload.get("enable_differential", True)),
                     enable_cegis=bool(payload.get("enable_cegis", True)),
                     enable_unanimous_cegis=bool(payload.get("enable_unanimous_cegis", True)),
+                    enable_anti_hardcoding=bool(payload.get("enable_anti_hardcoding", True)),
+                    **lang_kw,
+                    **_apex_backend_kwargs(payload, state.policy, repo_model),
                 )
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -488,6 +536,9 @@ def make_handler(state: ProxyState):
                 "differential": res.differential,
                 "cegis": res.cegis,
                 "wall_s": res.wall_s,
+                "language": res.language,
+                "adapter_status": res.adapter_status,
+                "token_usage": dict(res.token_usage),
             })
 
         def _record_trace(self, status, dt, tel, repaired):
@@ -595,6 +646,10 @@ def main() -> None:
     ap.add_argument("--plain-default-loop-passes", type=int, default=None)
     ap.add_argument("--adaptive-agent-super-scale", type=float, default=0.0)
     ap.add_argument("--omit-super-scale", action="store_true", help="Do not inject super_scale (recommended for vanilla Niko1221/Strata or strict OpenAI upstreams)")
+    ap.add_argument("--omit-loop-passes", action="store_true",
+                    help="Strip loop_passes/loop_cd_omega/fn_loop_delegate before forwarding (non-looped upstream)")
+    ap.add_argument("--backend-family", default="auto", choices=("auto", "none", *KNOWN_FAMILIES),
+                    help="auto: strip loop fields only for model ids of known non-looped families (Qwen 3.8 unchanged)")
     ap.add_argument("--trace-log", type=Path, default=None)
     args = ap.parse_args()
 
@@ -611,6 +666,8 @@ def main() -> None:
         plain_default_loop_passes=args.plain_default_loop_passes,
         adaptive_agent_super_scale=args.adaptive_agent_super_scale,
         emit_super_scale=not args.omit_super_scale,
+        backend_family=args.backend_family,
+        omit_loop_passes=args.omit_loop_passes,
     )
     state = ProxyState(
         upstream_url=args.upstream,
