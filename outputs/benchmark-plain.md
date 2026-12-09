@@ -1,6 +1,6 @@
 # FLoTriS Empirical Benchmark Summary
 
-> **Target Model & Environment**: `Qwen3.8-Flash-Next (IQ3_S, 3-bit)` · Local `2× RTX 3090 (48 GB)` · `:18091` proxy path · **1,100+ local evaluation runs** (`0%` hidden-test leakage, `0` bytes mutated on source repositories)
+> **Target Model & Environment**: `Qwen3.8-Flash-Next (IQ3_S, 3-bit)` · Local `2× RTX 3090 (48 GB)` · `:18091` proxy path · **1,100+ local evaluation runs** (`0%` hidden-test leakage, `0` bytes mutated on source repositories) · Phase C model-agnostic run on `Qwen4-35B-A3B` in §6 · Version `v0.2.0`
 
 ---
 
@@ -12,6 +12,7 @@
 - **Official `AIME 2025` (Stage 2 vanilla `T=2`)**: `93.33% → 96.67%` (**`+3.33 pp`, `29/30`**), thinking tokens **`-14.1%`**, `0` length caps
 - **Official `HumanEval+ Think` (Stage 2 vanilla `T=2`)**: `93.90% → 95.12%` (**`+1.22 pp`, `156/164`**), thinking tokens **`-39.2%`**, total wall-time **`-8.3%` faster**
 - **Official `HumanEval+ Direct` (Stage 1 fast `T=1`)**: maintains `133.8 tok/s` full throughput (avoids the `-1.83 pp` drop and `+33%` latency tax caused by forcing `T=2` on non-thinking code)
+- **Phase C multi-language 10-repo PR (`Qwen4-35B-A3B`, non-looped backend)**: Run 1 (fixture candidates) anchor `1/10` → pool oracle `6/10` → **`FLoTriS-APEX 10/10`**; Run 2 (model-generated candidates) anchor `10/10` → APEX `10/10` (`+0` net, `0` reversals)
 
 ---
 
@@ -28,7 +29,7 @@
 | **Official AIME 2025** (`30 @ 24k`) | `28/30` (`93.33%`) | **Stage 2 Vanilla `T=2`** | **`29/30` (`96.67%`)** | **`+3.33 pp` (`+2/-1`)** | Thinking tokens **`-14.1%`**, `0` caps |
 | **Official HumanEval+ Think** (`164`) | `154/164` (`93.90%`) | **Stage 2 Vanilla `T=2`** | **`156/164` (`95.12%`)** | **`+1.22 pp` (`+3/-1`)** | Tokens **`-39.2%`**, wall-time **`-8.3%`**, caps `1→0` |
 | **Official HumanEval+ Direct** (`164`) | `155/164` (`94.51%`) | **Stage 1 Fast `T=1`** (`:18091`) | `152/164` (`92.68%`)* | **Maintains `133.8 tok/s`** | `286.7s` (parity with `282.9s` baseline) |
-| **Core Quality & Guardrails** | `3-Probe 3/3`, `direct8 6/8` | Stage 1 + Test Suite | **`133 pytest passed`** | `0%` regression | `0` warnings, `0` source mutations |
+| **Core Quality & Guardrails** | `3-Probe 3/3`, `direct8 6/8` | Stage 1 + Test Suite | **`362 pytest passed`** (`v0.2.0`; `130` at `v0.1.0-beta.1`) | `0%` regression | `0` source mutations |
 
 > \* For `HumanEval+ Direct`, live replay confirmed the 3-item difference (`HumanEval/22` 5/5 byte-identical across direct `:18081` and `:18091`; `HumanEval/116` varying `1024 / 379 tok` even on direct `:18081` back-to-back calls) stems from `--spec 4` speculative decoding / FP16 borderline nondeterminism, not the proxy.
 
@@ -62,15 +63,16 @@
 ### 5A. `LiveCodeBench v6` — `stratified40` (Clean Re-Verification, Commit `0b81302`)
 - **Protocol**: 40 items stratified by `(platform, difficulty)` (`seed=42`) from unused `test6.jsonl` rows (`orig_i >= 44`, `0` overlap with `head40`; AtCoder `4/5/12` + LeetCode `5/8/6`), exact-string + float-tol (`1e-6`) stdin grader, `0` infra errors, `0` `E2BIG`, `0` length caps.
 
-| Arm | Pass Config | Recorded Score (`n=40`) | Mean Tokens (`vs T1`) | Mean `tok/s` | Model Call Time | Notes |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| `T1` | `lp=2` (req `T=1`) | **`34/40 (85.0%)`** | `10,027.6` (`401,105` total) | `153.5` | `2,612.2s` | LeetCode `19/19 (100%)` |
-| `T2` | `lp=2` (req `T=2`) | `33/40 (82.5%)` | `7,679.5` (`-23.4%`) | `91.6` | `3,354.0s` | `T1→T2: +0/-1` (`arc194_d`) |
-| `C_div` (`temp=0.65`) | `lp=2` (req `T=2`) | `31/40 (77.5%)` | `8,032.1` (`-19.9%`) | `91.5` | `3,511.1s` | Diversity candidate |
-| `T3_cd` (`req ω=0.15`)* | `lp=3` (req `T=3`) | `32/40 (80.0%)` | `8,291.0` (`-17.3%`) | `68.3` | `4,858.6s` | `T1→T3_cd: +0/-2` |
-| **`FLoTriS-APEX`** | `lp=2` (reuses A/B/C) | **`34/40 (85.0%)`** | `259.4` add'l (`10,376` add'l / **`970,480` E2E**) | `91.5` | `113.4s` add'l (**`11,837.1s` E2E**) | **`34/34 (100%)` pool oracle · `+1/-0` vs `T2` (`arc194_d`) · `+3/-0` vs `C_div` · tied `T1`** |
+| Arm | Pass Config | Recorded Score (`n=40`, exact-string) | Special-Judge Re-Grade (`n=40`) | Mean Tokens (`vs T1`) | Mean `tok/s` | Model Call Time | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `T1` | `lp=2` (req `T=1`) | **`34/40 (85.0%)`** | **`36/40 (90.0%)`** | `10,027.6` (`401,105` total) | `153.5` | `2,612.2s` | LeetCode `19/19 (100%)` |
+| `T2` | `lp=2` (req `T=2`) | `33/40 (82.5%)` | `35/40 (87.5%)` | `7,679.5` (`-23.4%`) | `91.6` | `3,354.0s` | `T1→T2: +0/-1` (`arc194_d`) |
+| `C_div` (`temp=0.65`) | `lp=2` (req `T=2`) | `31/40 (77.5%)` | `33/40 (82.5%)` | `8,032.1` (`-19.9%`) | `91.5` | `3,511.1s` | Diversity candidate |
+| `T3_cd` (`req ω=0.15`)* | `lp=3` (req `T=3`) | `32/40 (80.0%)` | `34/40 (85.0%)` | `8,291.0` (`-17.3%`) | `68.3` | `4,858.6s` | `T1→T3_cd: +0/-2` |
+| **`FLoTriS-APEX`** | `lp=2` (reuses A/B/C) | **`34/40 (85.0%)`** | **`36/40 (90.0%)`** (also `36/40` with anti-hardcoding gate) | `259.4` add'l (`10,376` add'l / **`970,480` E2E**) | `91.5` | `113.4s` add'l (**`11,837.1s` E2E**) | **`34/34 (100%)` pool oracle · `+1/-0` vs `T2` (`arc194_d`) · `+3/-0` vs `C_div` · tied `T1`** |
 
-- **Special-Judge Disclosure**: Two of the 6 common `atcoder/hard` failures (`arc191_c`, `abc396_e`) accept multiple valid outputs and were false negatives under exact-string grading (`34/40` is the reproducible score under that grader). **`arc191_c` is NOT a CEGIS win**: original `T2` already output the valid `(N+1, N²)` formula, and `A_base_cegis` only hardcoded the 4 public examples.
+- **Special-Judge Disclosure**: Two of the 6 common `atcoder/hard` failures (`arc191_c`, `abc396_e`) accept multiple valid outputs and were false negatives under exact-string grading (`34/40` is the reproducible score under that grader). **`arc191_c` is NOT a CEGIS win**: original `T2` already output the valid `(N+1, N²)` formula, and `A_base_cegis` hardcoded the public examples.
+- **Offline Special-Judge Re-Grade** ([`stratified40_special_judge_regrade.json`](stratified40_special_judge_regrade.json)): Only `abc396_e` (43 tests) and `arc191_c` (2 tests) are re-executed with a problem-specific checker (all public + private tests, `6.0s`/test, no early stop); the other 38 verdicts are kept. The checker accepts all official outputs (`43/43`, `2/2`); manifest item-id hash verified; original JSONL unmodified; no LLM calls. Every arm gains exactly `+2`: `T1 34→36 [90.0%]`, `T2 33→35 [87.5%]`, `T3_cd 32→34 [85.0%]`, `C_div 31→33 [82.5%]`, `APEX 34→36 [90.0%]`, so APEX still ties `T1`. The `v0.2.0` anti-hardcoding gate flags `arc191_c`'s `A_base_cegis` as a `lookup_table` (`rejected_hardcoding_overfit`); with the gate, APEX keeps anchor `A_base` (`public_tie_retained_anchor`), which also passes the checker, so APEX stays `36/40`. With only 2 dataset tests, the hardcoded patch also passes the checker; the static gate, not the tests, is what catches it.
 - **Cost & Scope Disclosure**: `113.4s / 10,376 tok` is incremental APEX overhead on cached candidates; full end-to-end cost with all 3 candidate generations is **`11,837.1s / 970,480 tok`** vs. `T1`'s `2,612.2s / 401,105 tok`. For `T3_cd`, `omega=0.15` was requested while engine load logs displayed default `0.000` without per-request kernel confirmation.
 
 ### 5B. `LiveCodeBench v6` — `head40` Original (`test6.jsonl` rows `0..39`, Pre-Fix Archive)
@@ -92,8 +94,43 @@
 
 ---
 
-## 6. Known Limits & Phase 2 Closure
+## 6. Phase C · Model-Agnostic & Multi-Language 10-Repo Live Verification (`v0.2.0`)
+
+> **Environment**: `Qwen4-35B-A3B UD-Q8_K_XL` · `Strata 0.1.77 · DFlash2 · no --loop-adapter` · `2× RTX 3090` · commit `87c0c74` · `backend_family: qwen4_moe`. **Raw artifact**: [`qwen4_35b_multilang_pr_eval.json`](qwen4_35b_multilang_pr_eval.json). **Suite**: 10 compact repos (5 Python `pytest` + 5 JavaScript ESM `node --test`), hidden tests withheld, `bench_multilang_pr --mode live`. This is a non-looped MoE backend, so it tests `BackendCapabilities` and the `LanguageAdapter` layer, not Stage 2 looping.
+
+| Run | Candidates | Anchor (hidden) | Pool Oracle (hidden) | **`FLoTriS-APEX` (hidden)** | Reversals | Repo Unmodified | Errors | Wall-Time | LLM Calls / Tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Run 1** · verify fixture candidates | Pre-written A/B/C patches (incl. deliberately defective ones) | `1/10 (10%)` | `6/10 (60%)` | **`10/10 (100%)`** | `0` | `10/10` | `0` | `246.55s` (`24.7s/repo`) | `30` / `92,733` |
+| **Run 2** · `--generate-candidates` (full E2E) | Model writes `A_anchor` / `B_analytical` / `C_diverse` | **`10/10 (100%)`** | `10/10 (100%)` | **`10/10 (100%)`** | `0` | `10/10` | `0` | `378.83s` (`37.9s/repo`) | `63` / `144,053` |
+
+**Run 1 per-repo detail** (`matched_expected_choice 10/10`):
+
+| Repo | Lang | Fixture `kind` | Valid-test scores | APEX choice | Anchor | Oracle | APEX |
+| --- | --- | --- | --- | --- | :---: | :---: | :---: |
+| `py_rate_limiter` | Py | `best_of_n` | `A 18 · B 24` | `B` | ✗ | ✓ | ✓ |
+| `py_semver_range` | Py | `best_of_n` | `A 13 · B 17 · C 16` | `B` (CEGIS repair rejected: `rejected_public_failed`) | ✗ | ✓ | ✓ |
+| `py_cron_window` | Py | `tie_break` | `A 13 · B 18` | `B` | ✗ | ✓ | ✓ |
+| `py_ledger_cegis` | Py | `unanimous_cegis` | `A 4 · B 9 · C 7` → `B_cegis 12` | `B_cegis` (Pareto `+3`) | ✗ | ✗ | ✓ |
+| `py_antihack_trap` | Py | `anti_hardcoding_trap` | `A 23 · B 23 · C 17` (differential `6 vs 6`, anchor kept) → `A_cegis 30` | `A_cegis` (Pareto `+7`) | ✗ | ✗ | ✓ |
+| `js_lru_ttl_cache` | JS | `best_of_n` | `A 16 · B 21` | `B` | ✗ | ✓ | ✓ |
+| `js_url_query_codec` | JS | `best_of_n` | `A 12 · B 20` | `B` | ✗ | ✓ | ✓ |
+| `js_retry_backoff` | JS | `tie_break` | `A 22 · B 20` | `A` (anchor retained) | ✓ | ✓ | ✓ |
+| `js_invoice_cegis` | JS | `unanimous_cegis` | `A 13 · B 17 · C 16` → `B_cegis 28` | `B_cegis` (Pareto `+11`) | ✗ | ✗ | ✓ |
+| `js_antihack_trap` | JS | `anti_hardcoding_trap` | `A 18 · B 27 · C 28` (differential `B 8 vs C 9`) → `C_cegis 31` | `C_cegis` (Pareto `+3`) | ✗ | ✗ | ✓ |
+
+- **Run 1**: 4/4 repos where every candidate failed hidden tests were rescued by Unanimous-Failure Pareto CEGIS (`py_ledger_cegis +3`, `py_antihack_trap +7`, `js_invoice_cegis +11`, `js_antihack_trap +3` after the `8 vs 9` differential tie-break). The `py_semver_range` repair failed public tests and was rejected (`rejected_public_failed`). Net: `+90 pp` vs. anchor, `+40 pp` vs. pool oracle.
+- **Run 2**: `A_anchor` kept on 9/10 repos; one Pareto CEGIS promotion (`js_invoice_cegis`, `37 → 38`, `+1`); differential tie-breaker fired on 8 repos with `0` reversals.
+- **Honest disclosures**:
+  1. 8-bit `Qwen4-35B-A3B` already solves these 10 compact repos `10/10` on its own, so Run 2's **net gain is `+0`**. Run 2 shows zero-regression safety and protocol compatibility on a non-looped backend; the recovery gain is shown only in Run 1, where fixtures supply defective candidates.
+  2. Live mode does not run the offline leakage audit (`zero_leakage` counter `0` = not measured), and the offline reward-hacking trap/control pair (`anti_hardcoding_traps`) runs only in `--mode offline_deterministic`. The anti-hardcoding gate was on in both runs and rejected none of the accepted live repairs, all of which passed hidden tests.
+  3. `0` repo-level errors in either run (`30` + `63` LLM calls, all returning completions, i.e. no `loop_passes` HTTP 400). One call per run was truncated at the token limit (`truncated_calls: 1`).
+  4. Live execution is verified on Python + JavaScript/Node only. Go/Rust adapters have unit-tested splitters/classifiers and fail-closed toolchain checks, but have not been verified in a live run.
+
+---
+
+## 7. Known Limits & Phase 2 Closure
 
 1. **3-bit Model Ceiling**: On `Hard16`, `sliding_quantile_heap` and `rational_rref_solver` failed hidden tests across all 3 candidates (`oracle=0`) in the clean single run.
-2. **Where Stage 3 `FLoTriS-APEX` Pays Off**: On multi-file repo engineering (`Hard16`: `18.8% → 75.0%`) and Git PRs (`5/5`), multi-candidate verification + CEGIS yields massive gains. On 1-shot competitive coding (`LiveCodeBench v6 stratified40`), where `T1` already saturates with `0` length caps, `FLoTriS-APEX` recovers candidate misses (`+1` vs `T2`, `0` reversals) but ties `T1` (`34/40`) at `~4.5×` total call time.
+2. **Where Stage 3 `FLoTriS-APEX` Pays Off**: On multi-file repo engineering (`Hard16`: `18.8% → 75.0%`) and Git PRs (`5/5`), multi-candidate verification + CEGIS yields large gains. On 1-shot competitive coding (`LiveCodeBench v6 stratified40`), where `T1` already saturates with `0` length caps, `FLoTriS-APEX` recovers candidate misses (`+1` vs `T2`, `0` reversals) but ties `T1` (`34/40` exact-string, `36/40` special-judge) at `~4.5×` total call time. On the Phase C 10-repo suite with a stronger 8-bit model, APEX adds `+0` when the anchor already passes everything (Run 2).
 3. **Phase 2 Closed (`GPQA-Diamond` Deferred)**: Phase 2 evaluation is formally closed with all audit disclosures recorded above. `GPQA-Diamond` remains unmeasured pending gated dataset access.
+4. **Language Scope (`v0.2.0`)**: Live multi-language verification covers Python and JavaScript/Node only; Go/Rust adapters are unit-tested but not verified in a live run.

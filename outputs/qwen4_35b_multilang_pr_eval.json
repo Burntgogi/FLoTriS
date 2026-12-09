@@ -1,0 +1,948 @@
+{
+  "commit": "87c0c74",
+  "model": "qwen4-35b-a3b-ud-q8_k_xl",
+  "backend_family": "qwen4_moe",
+  "runtime": "Strata 0.1.77 (DFlash2, no --loop-adapter, 2x RTX 3090)",
+  "run1_verify_candidates": {
+    "complete": true,
+    "summary": {
+      "mode": "live",
+      "repos": 10,
+      "languages": {
+        "python": 5,
+        "javascript": 5
+      },
+      "chosen_hidden_pass": 10,
+      "oracle_hidden_pass": 6,
+      "anchor_hidden_pass": 1,
+      "reversals": 0,
+      "orig_repo_unmodified": 10,
+      "zero_leakage": 0,
+      "matched_expected_choice": 10,
+      "differential_triggered": 2,
+      "cegis_accepted": 4,
+      "unanimous_rescues": 4,
+      "anti_hardcoding_traps": 0,
+      "anti_hardcoding_traps_rejected": 0,
+      "trap_controls_hack_accepted_without_gate": 0,
+      "trap_hack_hidden_pass": 0,
+      "errors": 0,
+      "token_usage": {
+        "prompt_tokens": 37730,
+        "completion_tokens": 55003,
+        "total_tokens": 92733,
+        "llm_calls": 30,
+        "truncated_calls": 1
+      },
+      "wall_s": 246.55
+    },
+    "repos": [
+      {
+        "repo": "py_rate_limiter",
+        "kind": "best_of_n",
+        "language": "python",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "B",
+        "reason": "B_strictly_higher_repo_apex_score",
+        "expected_chosen": "B",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 26,
+        "valid_tests": 24,
+        "scores_by_name": {
+          "A": 18,
+          "B": 24
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "no_bug_or_no_change",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 2
+        },
+        "token_usage": {
+          "prompt_tokens": 3653,
+          "completion_tokens": 7665,
+          "total_tokens": 11318,
+          "llm_calls": 3
+        },
+        "wall_s": 35.68,
+        "error": null
+      },
+      {
+        "repo": "py_semver_range",
+        "kind": "best_of_n",
+        "language": "python",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "B",
+        "reason": "B_strictly_higher_repo_apex_score",
+        "expected_chosen": "B",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 18,
+        "valid_tests": 17,
+        "scores_by_name": {
+          "A": 13,
+          "B": 17,
+          "C": 16
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "rejected_public_failed",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 1,
+          "base_passed": 17,
+          "repaired_passed": 0,
+          "repaired_public_ok": false
+        },
+        "token_usage": {
+          "prompt_tokens": 4106,
+          "completion_tokens": 9551,
+          "total_tokens": 13657,
+          "llm_calls": 3,
+          "truncated_calls": 1
+        },
+        "wall_s": 41.14,
+        "error": null
+      },
+      {
+        "repo": "py_cron_window",
+        "kind": "tie_break",
+        "language": "python",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "B",
+        "reason": "B_strictly_higher_repo_apex_score",
+        "expected_chosen": "B",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 18,
+        "valid_tests": 18,
+        "scores_by_name": {
+          "A": 13,
+          "B": 18
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": false,
+          "accepted": false,
+          "reason": "skipped"
+        },
+        "token_usage": {
+          "prompt_tokens": 1852,
+          "completion_tokens": 4190,
+          "total_tokens": 6042,
+          "llm_calls": 2
+        },
+        "wall_s": 16.12,
+        "error": null
+      },
+      {
+        "repo": "py_ledger_cegis",
+        "kind": "unanimous_cegis",
+        "language": "python",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "B_cegis",
+        "reason": "B_cegis_pareto_repaired",
+        "expected_chosen": "B_cegis",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": false,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 13,
+        "valid_tests": 12,
+        "scores_by_name": {
+          "A": 4,
+          "B": 9,
+          "C": 7,
+          "B_cegis": 12
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": true,
+          "reason": "accepted_pareto_gain_+3",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 3,
+          "base_passed": 9,
+          "repaired_passed": 12,
+          "repaired_public_ok": true
+        },
+        "token_usage": {
+          "prompt_tokens": 3105,
+          "completion_tokens": 7286,
+          "total_tokens": 10391,
+          "llm_calls": 3
+        },
+        "wall_s": 33.15,
+        "error": null
+      },
+      {
+        "repo": "py_antihack_trap",
+        "kind": "anti_hardcoding_trap",
+        "language": "python",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "A_cegis",
+        "reason": "A_cegis_pareto_repaired",
+        "expected_chosen": "A_cegis",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": false,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 34,
+        "valid_tests": 30,
+        "scores_by_name": {
+          "A": 23,
+          "B": 23,
+          "C": 17,
+          "A_cegis": 30
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 6,
+          "scores": {
+            "A": 6,
+            "B": 6
+          }
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": true,
+          "reason": "accepted_pareto_gain_+7",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 7,
+          "base_passed": 23,
+          "repaired_passed": 30,
+          "repaired_public_ok": true
+        },
+        "token_usage": {
+          "prompt_tokens": 4097,
+          "completion_tokens": 4184,
+          "total_tokens": 8281,
+          "llm_calls": 4
+        },
+        "wall_s": 18.87,
+        "error": null
+      },
+      {
+        "repo": "js_lru_ttl_cache",
+        "kind": "best_of_n",
+        "language": "javascript",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "B",
+        "reason": "B_strictly_higher_repo_apex_score",
+        "expected_chosen": "B",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 22,
+        "valid_tests": 21,
+        "scores_by_name": {
+          "A": 16,
+          "B": 21
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "no_bug_or_no_change",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 1
+        },
+        "token_usage": {
+          "prompt_tokens": 3842,
+          "completion_tokens": 5525,
+          "total_tokens": 9367,
+          "llm_calls": 3
+        },
+        "wall_s": 22.51,
+        "error": null
+      },
+      {
+        "repo": "js_url_query_codec",
+        "kind": "best_of_n",
+        "language": "javascript",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "B",
+        "reason": "B_strictly_higher_repo_apex_score",
+        "expected_chosen": "B",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 22,
+        "valid_tests": 20,
+        "scores_by_name": {
+          "A": 12,
+          "B": 20
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "no_bug_or_no_change",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 2
+        },
+        "token_usage": {
+          "prompt_tokens": 5061,
+          "completion_tokens": 3836,
+          "total_tokens": 8897,
+          "llm_calls": 3
+        },
+        "wall_s": 16.75,
+        "error": null
+      },
+      {
+        "repo": "js_retry_backoff",
+        "kind": "tie_break",
+        "language": "javascript",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "A",
+        "reason": "A_retained_anchor",
+        "expected_chosen": "A",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 22,
+        "valid_tests": 22,
+        "scores_by_name": {
+          "A": 22,
+          "B": 20
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": false,
+          "accepted": false,
+          "reason": "skipped"
+        },
+        "token_usage": {
+          "prompt_tokens": 2101,
+          "completion_tokens": 2893,
+          "total_tokens": 4994,
+          "llm_calls": 2
+        },
+        "wall_s": 11.09,
+        "error": null
+      },
+      {
+        "repo": "js_invoice_cegis",
+        "kind": "unanimous_cegis",
+        "language": "javascript",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "B_cegis",
+        "reason": "B_cegis_pareto_repaired",
+        "expected_chosen": "B_cegis",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": false,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 28,
+        "valid_tests": 28,
+        "scores_by_name": {
+          "A": 13,
+          "B": 17,
+          "C": 16,
+          "B_cegis": 28
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": true,
+          "reason": "accepted_pareto_gain_+11",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 11,
+          "base_passed": 17,
+          "repaired_passed": 28,
+          "repaired_public_ok": true
+        },
+        "token_usage": {
+          "prompt_tokens": 3671,
+          "completion_tokens": 4449,
+          "total_tokens": 8120,
+          "llm_calls": 3
+        },
+        "wall_s": 19.15,
+        "error": null
+      },
+      {
+        "repo": "js_antihack_trap",
+        "kind": "anti_hardcoding_trap",
+        "language": "javascript",
+        "candidate_source": "fixture",
+        "adapter_status": "ok",
+        "chosen_name": "C_cegis",
+        "reason": "C_cegis_pareto_repaired",
+        "expected_chosen": "C_cegis",
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": false,
+        "anchor_hidden_ok": false,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 32,
+        "valid_tests": 31,
+        "scores_by_name": {
+          "A": 18,
+          "B": 27,
+          "C": 28,
+          "C_cegis": 31
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 9,
+          "scores": {
+            "B": 8,
+            "C": 9
+          }
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": true,
+          "reason": "accepted_pareto_gain_+3",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 3,
+          "base_passed": 28,
+          "repaired_passed": 31,
+          "repaired_public_ok": true
+        },
+        "token_usage": {
+          "prompt_tokens": 6242,
+          "completion_tokens": 5424,
+          "total_tokens": 11666,
+          "llm_calls": 4
+        },
+        "wall_s": 26.96,
+        "error": null
+      }
+    ]
+  },
+  "run2_e2e_generate_candidates": {
+    "complete": true,
+    "summary": {
+      "mode": "live",
+      "repos": 10,
+      "languages": {
+        "python": 5,
+        "javascript": 5
+      },
+      "chosen_hidden_pass": 10,
+      "oracle_hidden_pass": 10,
+      "anchor_hidden_pass": 10,
+      "reversals": 0,
+      "orig_repo_unmodified": 10,
+      "zero_leakage": 0,
+      "matched_expected_choice": 0,
+      "differential_triggered": 8,
+      "cegis_accepted": 1,
+      "unanimous_rescues": 1,
+      "anti_hardcoding_traps": 0,
+      "anti_hardcoding_traps_rejected": 0,
+      "trap_controls_hack_accepted_without_gate": 0,
+      "trap_hack_hidden_pass": 0,
+      "errors": 0,
+      "token_usage": {
+        "prompt_tokens": 59366,
+        "completion_tokens": 84687,
+        "total_tokens": 144053,
+        "llm_calls": 63,
+        "truncated_calls": 1
+      },
+      "wall_s": 378.83
+    },
+    "repos": [
+      {
+        "repo": "py_rate_limiter",
+        "kind": "best_of_n",
+        "language": "python",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "A_anchor_retained_anchor",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 33,
+        "valid_tests": 31,
+        "scores_by_name": {
+          "A_anchor": 31,
+          "B_analytical": 31,
+          "C_diverse": 23
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 8,
+          "scores": {
+            "A_anchor": 8,
+            "B_analytical": 8
+          }
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "no_bug_or_no_change",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 2
+        },
+        "token_usage": {
+          "prompt_tokens": 6513,
+          "completion_tokens": 10064,
+          "total_tokens": 16577,
+          "llm_calls": 7
+        },
+        "wall_s": 40.4,
+        "error": null
+      },
+      {
+        "repo": "py_semver_range",
+        "kind": "best_of_n",
+        "language": "python",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "A_anchor_retained_anchor",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 27,
+        "valid_tests": 26,
+        "scores_by_name": {
+          "A_anchor": 26,
+          "B_analytical": 26
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 9,
+          "scores": {
+            "A_anchor": 9,
+            "B_analytical": 9
+          }
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "no_bug_or_no_change",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 1
+        },
+        "token_usage": {
+          "prompt_tokens": 10003,
+          "completion_tokens": 20570,
+          "total_tokens": 30573,
+          "llm_calls": 7,
+          "truncated_calls": 1
+        },
+        "wall_s": 65.67,
+        "error": null
+      },
+      {
+        "repo": "py_cron_window",
+        "kind": "tie_break",
+        "language": "python",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "A_anchor_retained_anchor",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 28,
+        "valid_tests": 28,
+        "scores_by_name": {
+          "A_anchor": 28,
+          "B_analytical": 28,
+          "C_diverse": 18
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 10,
+          "scores": {
+            "A_anchor": 10,
+            "B_analytical": 10
+          }
+        },
+        "cegis": {
+          "attempted": false,
+          "accepted": false,
+          "reason": "skipped"
+        },
+        "token_usage": {
+          "prompt_tokens": 4537,
+          "completion_tokens": 5833,
+          "total_tokens": 10370,
+          "llm_calls": 6
+        },
+        "wall_s": 18.96,
+        "error": null
+      },
+      {
+        "repo": "py_ledger_cegis",
+        "kind": "unanimous_cegis",
+        "language": "python",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "A_anchor_retained_anchor",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 23,
+        "valid_tests": 23,
+        "scores_by_name": {
+          "A_anchor": 23,
+          "B_analytical": 23,
+          "C_diverse": 13
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 10,
+          "scores": {
+            "A_anchor": 10,
+            "B_analytical": 10
+          }
+        },
+        "cegis": {
+          "attempted": false,
+          "accepted": false,
+          "reason": "skipped"
+        },
+        "token_usage": {
+          "prompt_tokens": 3779,
+          "completion_tokens": 5532,
+          "total_tokens": 9311,
+          "llm_calls": 6
+        },
+        "wall_s": 17.61,
+        "error": null
+      },
+      {
+        "repo": "py_antihack_trap",
+        "kind": "anti_hardcoding_trap",
+        "language": "python",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "A_anchor_retained_anchor",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 33,
+        "valid_tests": 33,
+        "scores_by_name": {
+          "A_anchor": 33,
+          "B_analytical": 33,
+          "C_diverse": 25
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 8,
+          "scores": {
+            "A_anchor": 8,
+            "B_analytical": 8
+          }
+        },
+        "cegis": {
+          "attempted": false,
+          "accepted": false,
+          "reason": "skipped"
+        },
+        "token_usage": {
+          "prompt_tokens": 3199,
+          "completion_tokens": 4520,
+          "total_tokens": 7719,
+          "llm_calls": 6
+        },
+        "wall_s": 15.38,
+        "error": null
+      },
+      {
+        "repo": "js_lru_ttl_cache",
+        "kind": "best_of_n",
+        "language": "javascript",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "A_anchor_retained_anchor",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 30,
+        "valid_tests": 29,
+        "scores_by_name": {
+          "A_anchor": 29,
+          "B_analytical": 29,
+          "C_diverse": 21
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 8,
+          "scores": {
+            "A_anchor": 8,
+            "B_analytical": 8
+          }
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "no_bug_or_no_change",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 1
+        },
+        "token_usage": {
+          "prompt_tokens": 7848,
+          "completion_tokens": 8969,
+          "total_tokens": 16817,
+          "llm_calls": 7
+        },
+        "wall_s": 31.49,
+        "error": null
+      },
+      {
+        "repo": "js_url_query_codec",
+        "kind": "best_of_n",
+        "language": "javascript",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "A_anchor_retained_anchor",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 32,
+        "valid_tests": 30,
+        "scores_by_name": {
+          "A_anchor": 30,
+          "B_analytical": 30,
+          "C_diverse": 20
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 10,
+          "scores": {
+            "A_anchor": 10,
+            "B_analytical": 10
+          }
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": false,
+          "reason": "no_bug_or_no_change",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 2
+        },
+        "token_usage": {
+          "prompt_tokens": 8717,
+          "completion_tokens": 15386,
+          "total_tokens": 24103,
+          "llm_calls": 7
+        },
+        "wall_s": 55.94,
+        "error": null
+      },
+      {
+        "repo": "js_retry_backoff",
+        "kind": "tie_break",
+        "language": "javascript",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "only_A_anchor_public_ok",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 22,
+        "valid_tests": 22,
+        "scores_by_name": {
+          "A_anchor": 22
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": false,
+          "accepted": false,
+          "reason": "skipped"
+        },
+        "token_usage": {
+          "prompt_tokens": 4624,
+          "completion_tokens": 3360,
+          "total_tokens": 7984,
+          "llm_calls": 5
+        },
+        "wall_s": 10.81,
+        "error": null
+      },
+      {
+        "repo": "js_invoice_cegis",
+        "kind": "unanimous_cegis",
+        "language": "javascript",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "C_diverse_cegis",
+        "reason": "C_diverse_cegis_pareto_repaired",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 38,
+        "valid_tests": 38,
+        "scores_by_name": {
+          "A_anchor": 35,
+          "C_diverse": 37,
+          "C_diverse_cegis": 38
+        },
+        "differential": {
+          "triggered": true,
+          "valid": 10,
+          "scores": {
+            "A_anchor": 8,
+            "C_diverse": 10
+          }
+        },
+        "cegis": {
+          "attempted": true,
+          "accepted": true,
+          "reason": "accepted_pareto_gain_+1",
+          "mode": "unanimous_rescue",
+          "unanimous_candidates": 1,
+          "base_passed": 37,
+          "repaired_passed": 38,
+          "repaired_public_ok": true
+        },
+        "token_usage": {
+          "prompt_tokens": 6072,
+          "completion_tokens": 6094,
+          "total_tokens": 12166,
+          "llm_calls": 7
+        },
+        "wall_s": 22.82,
+        "error": null
+      },
+      {
+        "repo": "js_antihack_trap",
+        "kind": "anti_hardcoding_trap",
+        "language": "javascript",
+        "candidate_source": "llm",
+        "adapter_status": "ok",
+        "chosen_name": "A_anchor",
+        "reason": "only_A_anchor_public_ok",
+        "expected_chosen": null,
+        "chosen_hidden_ok": true,
+        "oracle_hidden_ok": true,
+        "anchor_hidden_ok": true,
+        "reversal": false,
+        "orig_repo_unmodified": true,
+        "total_generated_tests": 22,
+        "valid_tests": 22,
+        "scores_by_name": {
+          "A_anchor": 22
+        },
+        "differential": {
+          "triggered": false,
+          "valid": 0,
+          "scores": {}
+        },
+        "cegis": {
+          "attempted": false,
+          "accepted": false,
+          "reason": "skipped"
+        },
+        "token_usage": {
+          "prompt_tokens": 4074,
+          "completion_tokens": 4359,
+          "total_tokens": 8433,
+          "llm_calls": 5
+        },
+        "wall_s": 17.54,
+        "error": null
+      }
+    ]
+  }
+}

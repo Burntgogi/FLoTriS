@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flotris"
-version = "0.1.0b1"
+version = "0.2.0"
 description = "FLoTriS — Qwen 3.8 Flash-Next Tri-Stage Loop-Shift Proxy & Autonomous FLoTriS-APEX Verification Engine"
 readme = "README.md"
 license = { text = "Apache-2.0" }

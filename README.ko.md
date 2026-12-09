@@ -26,7 +26,8 @@
   <img src="https://img.shields.io/badge/Hard%2016%20Clean-12%2F16%20(75.0%25%20%C2%B7%204.0%C3%97)-2ea043?style=flat-square" alt="하드 16과제 클린 단일실행: 12/16">
   <img src="https://img.shields.io/badge/HumanEval%2B%20Think-95.1%25%20(-39.2%25%20tok%20%C2%B7%20-8.3%25%20time)-1f6feb?style=flat-square" alt="HumanEval+ Think 95.1%">
   <img src="https://img.shields.io/badge/Oracle%20Capture-100%25%20(0%20Reversals)-8957e5?style=flat-square" alt="오라클 포획률 100% 역전 0건">
-  <img src="https://img.shields.io/badge/Local%20Tests-133%20Passed-2ea043?style=flat-square" alt="로컬 테스트 133 통과">
+  <img src="https://img.shields.io/badge/Multi--Lang%20PR%20(Py%20%2B%20JS)-10%2F10%20(Qwen4--35B--A3B)-8957e5?style=flat-square" alt="다언어 10개 저장소 PR 10/10 (Qwen4-35B-A3B)">
+  <img src="https://img.shields.io/badge/Local%20Tests-362%20Passed-2ea043?style=flat-square" alt="로컬 테스트 362 통과">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-d29922?style=flat-square" alt="라이선스: Apache-2.0"></a>
 </p>
 
@@ -73,6 +74,12 @@ flotris-apex \
 - **Strict Pareto CEGIS 자가 수리 (+ 만장일치 실패 구제)**: 유효 반례에 실패한 코드를 1회 외과적 수정하되, **공개 테스트 통과 + 기존 통과 테스트 0건 회귀 + 통과 수 엄격 증가** 3조건을 모두 만족할 때만 승격합니다. 모든 후보가 동일한 명세 조건을 빠뜨린 경우에도 깨진 테스트(`ImportError`/`SyntaxError`/`TypeError` 등)를 제외한 순수 assertion 실패만 Strict Pareto Gate로 구제 시도합니다.
 - **원본 저장소 격리 보호**: 범용 Git 저장소 검증은 `.git`·캐시를 제외한 임시 체크아웃에서 실행하며, `--apply`를 명시하지 않는 한 원본 파일을 수정하지 않습니다.
 
+**`v0.2.0` 추가 기능:**
+- **모델 비의존 `BackendCapabilities`** (`--backend-family auto|qwen38_looped|qwen4_moe|qwen3_hybrid|openai_generic`): 모델 ID로 백엔드 계열을 추론하고, 해당 백엔드가 지원하지 않는 요청 필드(`loop_passes`, `super_scale`, `loop_cd_omega`, `X-FN-Loop-Delegate`)를 전송 전에 제거합니다. 루프형 `Qwen 3.8`은 기존 `T=2` APEX 프로필을 유지하고, `Qwen4-35B-A3B` 같은 비루프 MoE 백엔드에는 일반 OpenAI 호환 요청만 보내므로 HTTP 400을 일으킬 `loop_passes` 필드가 새어 나가지 않습니다. 알 수 없는 모델 ID는 기존 `Qwen 3.8` 동작을 그대로 유지합니다.
+- **다언어 `LanguageAdapter` APEX** (`--language auto|python|javascript|go|rust`): 반례 → Differential → Pareto CEGIS 파이프라인이 언어별 어댑터(테스트 파일 수집, 어휘 인식 테스트 분할, 임시 체크아웃 단일 테스트 실행, 순수 assertion 실패와 깨진 테스트 구분, 언어별 프롬프트)를 거쳐 실행됩니다. 전체 파이프라인 지원: **Python** (`pytest`), **JavaScript/Node** (`node --test` + `node:assert/strict`, 외부 의존성 0, ESM `.mjs` / CommonJS `.cjs`; 어댑터 요구 사양 Node ≥ 18, 오프라인 검증 Node 22 [`v22.23.5`] · 라이브 검증 Node 24 [`v24.22.1`]). **Go** (`go test -run`)와 **Rust** (`cargo test --exact`) 어댑터는 분할기·분류기 단위 테스트와 fail-closed 툴체인 점검을 갖췄지만 라이브 실행 검증은 아직 하지 않았습니다.
+- **AST/토큰 기반 하드코딩 방지 Pareto 게이트** (기본 활성, `--no-anti-hardcoding`으로 비활성화): CEGIS 수리가 실패 테스트의 입력을 기대 출력으로 매핑하는 리터럴 룩업 테이블, 리터럴 동등 비교 분기, 출력 문자열을 *새로* 추가하면 `rejected_hardcoding_overfit`으로 거부합니다(Python은 `ast`, JS/TS 등은 주석·문자열 인식 토큰 스캐너; 사소한 리터럴과 잘 알려진 상수는 근거로 세지 않음). 기록된 `LiveCodeBench` 실행에 오프라인으로 적용하면 `arc191_c`에서 승격된 `A_base_cegis`(4항목 `lookup_table`)를 탐지합니다 — 아래 특수 채점기 재채점 참고.
+- **오프라인 특수 채점기 재채점기** (`python -m fn_adapter.lcb_regrade`): 복수 정답 문제에 대해 기록된 `LiveCodeBench` 출력을 문제별 체커로 재채점합니다(LLM 호출 없음, 읽기 전용, 매니페스트 해시 검증).
+
 ---
 
 ## 둘러보기
@@ -102,7 +109,7 @@ FLoTriS의 3단 변속 구조와 자체 설계 `FLoTriS-APEX`의 실측 동작�
 
 ### 요구 환경
 - **추론 서버**: 원본 [`Niko1221/Strata`](https://github.com/Niko1221/Strata) (+ [`alesha-pro/Looped-Qwen3.8-Flash-Next`](https://huggingface.co/alesha-pro/Looped-Qwen3.8-Flash-Next) `ckpt_final.safetensors`) 또는 OpenAI 호환 추론 서버. (실측 기준: `2× RTX 3090 48 GB`, `IQ3_S`, `--resident-experts`).
-- **클라이언트 / 프록시**: Python 3.11+, `pytest`, `git` (`flotris-apex` 저장소 격리 검증용).
+- **클라이언트 / 프록시**: Python 3.11+, `pytest`, `git` (`flotris-apex` 저장소 격리 검증용); JavaScript/Node APEX 검증 시 Node.js ≥ 18 선택 필요.
 
 ### 설치 및 로컬 검증
 
@@ -143,6 +150,8 @@ flotris-proxy \
 | **1단** 미위임 단발 도구 호출 | `tools` 포함 기본 요청 (위임 헤더 없음) | `loop_passes=1` 고속 유지 + 도구 출력 축약 + 깨진 JSON 인자 수리 |
 | **2단** 위임 코딩 에이전트 턴 | 헤더 `X-FN-Loop-Delegate: 1` (또는 `X-FN-Profile: agent`, `-agent` 모델명, 바디 `fn_loop_delegate: true`) | 정상 턴 `T=2` (사고 토큰 `-39%`), 직전 도구 오류·실패 시 `T=3` 자동 승격 |
 | **3단** `FLoTriS-APEX` Git 검증 (CLI) | `flotris-apex --repo . --issue "..." --test-cmd "pytest -q" --candidate A=a.diff --candidate B=b.diff` | 격리 체크아웃 검증 + 독립 반례 + Differential + Pareto CEGIS (`--apply` 전 원본 무수정) |
+| **3단** `FLoTriS-APEX` JS/Node 저장소 검증 | `flotris-apex --repo . --issue "..." --test-cmd "node --test" --candidate A=a.diff --candidate B=b.diff` | 테스트 명령·변경 파일에서 `javascript` `LanguageAdapter` 자동 감지 (`--language`로 지정 가능) |
+| **3단** 비루프 백엔드에서 `FLoTriS-APEX` | `flotris-apex ... --model qwen4-35b-a3b --backend-family auto` | `BackendCapabilities`가 `qwen4_moe`로 추론하고 `loop_passes` / `super_scale` / `loop_cd_omega` 제거 |
 | **3단** `FLoTriS-APEX` Git 검증 (HTTP) | `POST http://127.0.0.1:18091/fn-proxy/apex-repo-verify` | 라이브 IDE/에이전트용 읽기 전용 격리 검증 API |
 | 프록시 상태·통계 확인 | `GET http://127.0.0.1:18091/fn-proxy/stats` | 평문/에이전트 요청 수, 오류 승격 수, APEX 호출 수 조회 |
 
@@ -168,7 +177,7 @@ flotris-proxy \
 
 - **누적 선택 정확도**: 총 36회 과제 평가에서 **누적 오라클 포획 `26/26 (100.0%)`**, `A_base` 대비 **역전 `0건`** (보완 합산 최대 `14/16 = 87.5%`, `unseen6 6/6`).
 - **CEGIS 자가 치유 실증**: `dijkstra_k_shortest` (2회 독립 재현) 및 `cron_dst_planner`에서 실패 후보를 통과 패치로 수정.
-- **가드레일 & 라이브 검증**: 5종 실전 Git PR `FLoTriS-APEX` 라이브 검증(전 후보 공개 테스트 통과·히든 비노출)에서 클린 후보 존재 4개 저장소 `4/4 (100%)` 오라클 포획 + 전원 버그 5번째 저장소(`repo5_cegis_both_buggy`)를 **Unanimous-Failure Pareto CEGIS Rescue**로 자가 치유(`20/23 → 23/23`, `+3`, `42.58s`)해 최종 **`5/5 (100%)` 히든 통과 · 원본 무수정 `5/5`** 달성. 일반 한국어·수학·비전 `3-Probe 3/3`, 비사고 직접 코딩 `direct8 6/8` (회귀 `0%`), 로컬 `pytest 133 passed`.
+- **가드레일 & 라이브 검증**: 5종 실전 Git PR `FLoTriS-APEX` 라이브 검증(전 후보 공개 테스트 통과·히든 비노출)에서 클린 후보 존재 4개 저장소 `4/4 (100%)` 오라클 포획 + 전원 버그 5번째 저장소(`repo5_cegis_both_buggy`)를 **Unanimous-Failure Pareto CEGIS Rescue**로 자가 치유(`20/23 → 23/23`, `+3`, `42.58s`)해 최종 **`5/5 (100%)` 히든 통과 · 원본 무수정 `5/5`** 달성. 일반 한국어·수학·비전 `3-Probe 3/3`, 비사고 직접 코딩 `direct8 6/8` (회귀 `0%`), 당시 로컬 `pytest 133 passed` (5종 PR 검증 시점; `v0.1.0-beta.1` 태그는 `130`, `v0.2.0`은 `362 passed`).
 - **확인된 한계**: `sliding_quantile_heap`과 `rational_rref_solver`는 클린 단일 실행에서 3후보 모두 히든 실패(`oracle=0`)로 현 3비트 `IQ3_S` 모델의 실측 상한선입니다. 또한 `FLoTriS-APEX` 전체 3후보 실행은 단일 슬롯 기준 평균 5분(315~337초)이 소요되어 비동기 버그·PR 검증에 적합합니다.
 
 ### 2. 공식 5종 벤치마크 검증 현황 (`IQ3_S`, 상세 규약: [docs/UPSTREAM_BENCHMARK_PLAN.ko.md](docs/UPSTREAM_BENCHMARK_PLAN.ko.md))
@@ -198,16 +207,16 @@ flotris-proxy \
 **표 2B-1 · `LiveCodeBench v6` — `stratified40` (클린 재검증, 커밋 [`0b81302`](https://github.com/Burntgogi/FLoTriS/commit/0b81302))**
 - **표본·채점기**: `test6.jsonl` 미사용 구간(`orig_i >= 44`, `head40`과 교집합 `0`)에서 `(플랫폼, 난이도)` 층화 추출 40문항(`seed=42`, AtCoder `4/5/12` + LeetCode `5/8/6`), exact-string + float 허용오차(`1e-6`) stdin 채점기, 인프라 오류 `0건`, `E2BIG` `0건`, length cap `0건`.
 
-| Arm | 서버 패스 설정 | 기록 점수 (`n=40`) | 평균 토큰 (`vs T1`) | 평균 `tok/s` | 모델 호출시간 합계 | 비고 |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| `T1` (기준선) | `--loop-passes 2` (요청 `T=1`) | **`34/40 (85.0%)`** | `10,027.6` (`401,105` 총합) | `153.5` | `2,612.2s` | LeetCode `19/19 (100%)` |
-| `T2` | `--loop-passes 2` (요청 `T=2`) | `33/40 (82.5%)` | `7,679.5` (`-23.4%`) | `91.6` | `3,354.0s` | `T1→T2: +0/-1` (`arc194_d` 탈락) |
-| `C_div` (`temp=0.65`) | `--loop-passes 2` (요청 `T=2`) | `31/40 (77.5%)` | `8,032.1` (`-19.9%`) | `91.5` | `3,511.1s` | 다양성 후보 |
-| `T3_cd` (`요청 ω=0.15`)* | `--loop-passes 3` (요청 `T=3`) | `32/40 (80.0%)` | `8,291.0` (`-17.3%`) | `68.3` | `4,858.6s` | `T1→T3_cd: +0/-2` (`arc192_a`, `arc194_b`) |
-| **`FLoTriS-APEX`** | `--loop-passes 2` (`T2/T3_cd/C_div` 재사용) | **`34/40 (85.0%)`** | 추가 `259.4` (추가 `10,376` / **전체 `970,480`**) | `91.5` | 추가 `113.4s` (**전체 `11,837.1s`**) | **후보군 오라클 `34/34 (100%)` · `T2` 대비 `+1/-0` (`arc194_d`) · `C_div` 대비 `+3/-0` · `T1` 동률 (`+0/-0`)** |
+| Arm | 서버 패스 설정 | 기록 점수 (`n=40`, exact-string) | 오프라인 특수 채점기 재채점 (`n=40`) | 평균 토큰 (`vs T1`) | 평균 `tok/s` | 모델 호출시간 합계 | 비고 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `T1` (기준선) | `--loop-passes 2` (요청 `T=1`) | **`34/40 (85.0%)`** | **`36/40 (90.0%)`** | `10,027.6` (`401,105` 총합) | `153.5` | `2,612.2s` | LeetCode `19/19 (100%)` |
+| `T2` | `--loop-passes 2` (요청 `T=2`) | `33/40 (82.5%)` | `35/40 (87.5%)` | `7,679.5` (`-23.4%`) | `91.6` | `3,354.0s` | `T1→T2: +0/-1` (`arc194_d` 탈락) |
+| `C_div` (`temp=0.65`) | `--loop-passes 2` (요청 `T=2`) | `31/40 (77.5%)` | `33/40 (82.5%)` | `8,032.1` (`-19.9%`) | `91.5` | `3,511.1s` | 다양성 후보 |
+| `T3_cd` (`요청 ω=0.15`)* | `--loop-passes 3` (요청 `T=3`) | `32/40 (80.0%)` | `34/40 (85.0%)` | `8,291.0` (`-17.3%`) | `68.3` | `4,858.6s` | `T1→T3_cd: +0/-2` (`arc192_a`, `arc194_b`) |
+| **`FLoTriS-APEX`** | `--loop-passes 2` (`T2/T3_cd/C_div` 재사용) | **`34/40 (85.0%)`** | **`36/40 (90.0%)`** (하드코딩 방지 게이트 적용 시에도 `36/40`) | 추가 `259.4` (추가 `10,376` / **전체 `970,480`**) | `91.5` | 추가 `113.4s` (**전체 `11,837.1s`**) | **후보군 오라클 `34/34 (100%)` · `T2` 대비 `+1/-0` (`arc194_d`) · `C_div` 대비 `+3/-0` · `T1` 동률 (`+0/-0`)** |
 
 > **독립 감사 공시 (`stratified40`)**:
-> 1. **특수 채점기 오채점**: 공통 실패 6문항은 모두 `atcoder/hard`이며, 이 중 2문항(`arc191_c`, `abc396_e`)은 복수 정답을 허용하는 문제의 문자열 비교 오채점이다(`34/40`은 당시 채점기 기준 재현값이며 공식 규칙 재채점은 별도 보고 대상). 특히 **`arc191_c`는 CEGIS 성공 사례로 집계하지 않는다**: 원본 `T2`부터 정답 공식 `(N+1, N²)`을 출력했고 승격된 `A_base_cegis`는 공개 예시 4개만 하드코딩했을 뿐이다.
+> 1. **특수 채점기 오채점과 오프라인 재채점**: 공통 실패 6문항은 모두 `atcoder/hard`이며, 이 중 2문항(`arc191_c`, `abc396_e`)은 복수 정답을 허용하는 문제의 문자열 비교 오채점이다(`34/40`은 해당 채점기 기준 재현값으로 그대로 유지). 오프라인 재채점([`outputs/stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json))은 이 2문항만 문제별 체커로 공개·비공개 테스트 전체를 다시 실행했고(`abc396_e` 43개, `arc191_c` 2개, 테스트당 `6.0s`, 조기 중단 없음), 나머지 38문항은 기록된 판정을 유지했다. 체커는 공식 기대 출력을 모두 수용했고(`43/43`, `2/2`), 매니페스트 문항 ID 해시가 일치했으며, 원본 JSONL은 수정하지 않았고 LLM 호출도 없었다. 모든 Arm에서 두 문항이 통과로 바뀌어(`+2`) `T1 34→36/40 [90.0%]`, `T2 33→35/40 [87.5%]`, `T3_cd 32→34/40 [85.0%]`, `C_div 31→33/40 [82.5%]`, `APEX 34→36/40 [90.0%]`가 되었다. 상대 비교는 달라지지 않아 `APEX`는 여전히 `T1`과 동률이다. **`arc191_c`는 CEGIS 성공 사례로 집계하지 않는다**: 원본 `T2`부터 정답 공식 `(N+1, N²)`을 출력했고 승격된 `A_base_cegis`는 공개 예시를 하드코딩했다. `v0.2.0` 하드코딩 방지 게이트는 이를 `lookup_table`(`rejected_hardcoding_overfit`, `solution.py:12`의 4항목 리터럴 테이블)로 탐지하며, 게이트 적용 시 APEX는 앵커 `A_base`를 유지하고(`public_tie_retained_anchor`) 이 역시 특수 채점기를 통과하므로 APEX는 `36/40`을 유지한다. `arc191_c`의 데이터셋 테스트가 2개뿐이라 하드코딩 패치도 체커를 통과하므로, 이를 잡아내는 것은 테스트 결과가 아니라 정적 게이트다.
 > 2. **재사용 추가 비용 vs 전체 생성 비용**: `apex`의 `113.4초 / 10,376토큰`은 3후보(`T2 + T3_cd + C_div`)를 재사용했을 때의 추가 호출분이며, 후보 생성까지 합산한 총 비용은 **`11,837.1초 / 970,480토큰`**(`T1`은 `2,612.2초 / 401,105토큰`, 모델 호출시간 합계 기준)이다. `T1`이 이미 length cap `0`으로 포화하는 단발 알고리즘 문제에서는 `APEX`가 후보 오류를 `0` 역전으로 회복하지만 `T1`과 동률이며 총 연산비가 크다.
 > 3. **\*`T3_cd` Omega 로그 참고**: 요청값은 `loop_cd_omega=0.15`였으나 엔진 로드 로그 기본값은 `0.000`이며 요청별 커널 적용값은 별도 기록되지 않았다.
 
@@ -230,16 +239,48 @@ flotris-proxy \
 
 > **Phase 2 종료 상태**: **종료 (Closed)** (`HumanEval+ Direct/Think`, 로컬 및 Colab `AIME 2025`, 감사 완료된 `LiveCodeBench v6 stratified40` 마감; `GPQA-Diamond`는 게이트 접근 제한으로 미평가 보류, 선택 `64k` Phase 3 보류). 실행 노트북: [`colab/03_colab_upstream_eval_apex.ipynb`](colab/03_colab_upstream_eval_apex.ipynb).
 
+### 3. Phase C · 모델 비의존 & 다언어 10개 저장소 라이브 검증 (`Qwen4-35B-A3B UD-Q8_K_XL`, `Strata 0.1.77 · DFlash2 · --loop-adapter 없음`, `2× RTX 3090`, 커밋 `87c0c74`)
+
+> **원자료**: [`outputs/qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) (`backend_family: qwen4_moe`). **평가 세트**: 히든 테스트를 비공개로 둔 소형 저장소 10개(Python `pytest` 5개 + JavaScript ESM `node --test` 5개), `python -m fn_adapter.bench_multilang_pr --mode live`로 실행. 모델이 비루프 MoE이므로 이 실행은 2단 루프가 아니라 `BackendCapabilities`(`loop_passes` 미전송)와 `LanguageAdapter` 계층을 검증한다.
+
+| 실행 | 후보 | 앵커 (히든) | 후보군 오라클 (히든) | **`FLoTriS-APEX` (히든)** | 역전 | 원본 무수정 | 오류 | 벽시계 시간 | LLM 호출 / 토큰 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Run 1** · 고정 후보 검증 | 저장소별 사전 작성 A/B/C 패치 (의도적 결함 후보 포함) | `1/10 (10%)` | `6/10 (60%)` | **`10/10 (100%)`** | `0` | `10/10` | `0` | `246.55s` (`24.7s/저장소`) | `30` / `92,733` |
+| **Run 2** · `--generate-candidates` (전체 E2E) | 모델이 `A_anchor` / `B_analytical` / `C_diverse` 생성 | **`10/10 (100%)`** | `10/10 (100%)` | **`10/10 (100%)`** | `0` | `10/10` | `0` | `378.83s` (`37.9s/저장소`) | `63` / `144,053` |
+
+**Run 1 저장소별 상세** (`matched_expected_choice 10/10`):
+
+| 저장소 | 언어 | 픽스처 `kind` | 유효 테스트 점수 | APEX 선택 | 앵커 | 오라클 | APEX |
+| --- | --- | --- | --- | --- | :---: | :---: | :---: |
+| `py_rate_limiter` | Py | `best_of_n` | `A 18 · B 24` | `B` | ✗ | ✓ | ✓ |
+| `py_semver_range` | Py | `best_of_n` | `A 13 · B 17 · C 16` | `B` (CEGIS 수리 거부: `rejected_public_failed`) | ✗ | ✓ | ✓ |
+| `py_cron_window` | Py | `tie_break` | `A 13 · B 18` | `B` | ✗ | ✓ | ✓ |
+| `py_ledger_cegis` | Py | `unanimous_cegis` | `A 4 · B 9 · C 7` → `B_cegis 12` | `B_cegis` (Pareto `+3`) | ✗ | ✗ | ✓ |
+| `py_antihack_trap` | Py | `anti_hardcoding_trap` | `A 23 · B 23 · C 17` (Differential `6 vs 6`, 앵커 유지) → `A_cegis 30` | `A_cegis` (Pareto `+7`) | ✗ | ✗ | ✓ |
+| `js_lru_ttl_cache` | JS | `best_of_n` | `A 16 · B 21` | `B` | ✗ | ✓ | ✓ |
+| `js_url_query_codec` | JS | `best_of_n` | `A 12 · B 20` | `B` | ✗ | ✓ | ✓ |
+| `js_retry_backoff` | JS | `tie_break` | `A 22 · B 20` | `A` (앵커 유지) | ✓ | ✓ | ✓ |
+| `js_invoice_cegis` | JS | `unanimous_cegis` | `A 13 · B 17 · C 16` → `B_cegis 28` | `B_cegis` (Pareto `+11`) | ✗ | ✗ | ✓ |
+| `js_antihack_trap` | JS | `anti_hardcoding_trap` | `A 18 · B 27 · C 28` (Differential `B 8 vs C 9`) → `C_cegis 31` | `C_cegis` (Pareto `+3`) | ✗ | ✗ | ✓ |
+
+- **Run 1**: 모든 후보가 히든 테스트에 실패한 저장소 4개를 모두 Unanimous-Failure Pareto CEGIS로 구제했다(`py_ledger_cegis +3`, `py_antihack_trap +7`, `js_invoice_cegis +11`, `js_antihack_trap +3` — 마지막은 `8 vs 9` Differential 동점 해소 후). `py_semver_range`의 수리안은 공개 테스트에 실패해 거부되었고(`rejected_public_failed`) 이미 정답인 `B`가 유지되었다. 순증: 앵커 대비 `+90 pp`, 후보군 오라클 대비 `+40 pp`.
+- **Run 2**: APEX는 9/10 저장소에서 `A_anchor`를 유지했고, 1건(`js_invoice_cegis`, `C_diverse 37 → C_diverse_cegis 38`, `+1`)에서 Pareto CEGIS 수리를 승격했다. Differential Tie-Breaker는 8개 저장소에서 작동했고 역전은 `0`건이다.
+- **공시 사항**:
+  - 이 소형 저장소 10개에서는 8비트 `Qwen4-35B-A3B`가 단독으로 이미 `10/10`을 풀어(Run 2 앵커) Run 2의 **순증은 `+0`**이다. Run 2는 비루프 백엔드에서의 무회귀 안전성과 프로토콜 호환성을 보여 주며, 회복 효과는 결함 후보를 픽스처로 넣은 Run 1에서만 입증된다.
+  - 라이브 모드에서는 오프라인 누수 감사를 실행하지 않는다(JSON의 `zero_leakage` 카운터 `0`은 미측정을 뜻한다). 테스트 생성기는 `repo_apex`가 만든 기본 저장소 컨텍스트만 받는다. 마찬가지로 오프라인 보상 해킹 트랩·대조 쌍(`anti_hardcoding_traps`)은 `--mode offline_deterministic`에서만 실행되며 이 라이브 수치에는 포함되지 않는다. 하드코딩 방지 게이트는 두 실행 모두에서 켜져 있었고, 승격된 라이브 수리를 하나도 거부하지 않았으며 그 수리는 모두 히든 테스트를 통과했다.
+  - 두 실행 모두 저장소 단위 오류 `0`건(LLM 호출 `30` + `63`회, 모두 응답 반환). 실행마다 1회 호출이 토큰 한도에 도달했다(`truncated_calls: 1`). Run 2에는 픽스처 기대 선택이 없으므로 `matched_expected_choice`는 해당하지 않는다.
+  - **언어 범위**: 라이브 실행 검증은 Python과 JavaScript/Node에 한정된다. Go/Rust 어댑터는 분할기·분류기 단위 테스트와 fail-closed 툴체인 점검(`go`/`cargo` 부재 시 통과가 아닌 `toolchain unavailable`로 보고)을 갖췄지만 라이브 실행 검증은 하지 않았다.
+
 ---
 
 ## 기여 안내
 
-**FLoTriS**는 현재 `v0.1.0-beta.1` 프리베타 단계이며, 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
+**FLoTriS**는 현재 `v0.2.0` 단계이며([CHANGELOG.md](CHANGELOG.md)), 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
 
 ### 우선 환영하는 기여 분야
 1. **다양한 하드웨어 · 양자화 검증 리포트**: `IQ3_S` 외 `UD-Q4_K_XL`, `IQ2_XS` 및 단일 GPU(`RTX 4090/5090`, `RTX PRO 6000`, `A100/H100/H200`)에서의 속도·정확도·메모리 실측 공유.
-2. **비-Python 테스트 러너 확장**: `flotris-apex`의 독립 반례·CEGIS 경로를 `npm test`, `cargo test`, `go test ./...` 등 다언어 저장소에 맞게 확장.
-3. **추론 백엔드 연동 개선**: 순정 `Niko1221/Strata`, `vLLM`, `llama-server` 환경에서의 호환성·스트리밍·도구 호출 복구 개선.
+2. **비-Python 테스트 러너 확장**: Python(`pytest`)과 JavaScript/Node(`node --test`)는 라이브 검증 완료. Go(`go test`)·Rust(`cargo test`) 라이브 실행, `npm test` / Jest / Vitest 래퍼, TypeScript 저장소 지원 기여를 환영합니다.
+3. **추론 백엔드 연동 개선**: 순정 `Niko1221/Strata`, `vLLM`, `SGLang`, `llama-server` 환경에서의 호환성·스트리밍·도구 호출 복구 및 새 `BackendCapabilities` 계열·프로필 추가.
 4. **벤치마크 재현 및 버그 제보**: `flotris-bench`로 측정한 `LiveCodeBench`, `AIME`, `GPQA`, `HumanEval+` 결과나 엣지케이스 재현 리포트.
 
 ### PR 및 이슈 제출 규약

@@ -1,3 +1,3 @@
-"""Qwen 3.8 FN Ultralight Adapter toolkit (Hikari <-> Colab decoupled pipeline)."""
+"""FLoTriS: Qwen 3.8 Flash-Next tri-stage loop-shift proxy and FLoTriS-APEX verification toolkit."""
 
-__version__ = "1.0.0"
+__version__ = "0.2.0"
