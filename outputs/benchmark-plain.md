@@ -55,8 +55,45 @@
 
 ---
 
-## 5. Known Limits & Ongoing External Track
+## 5. External Colab G4 Track (Phase 2B Closed — `IQ3_S`, Vanilla `Niko1221/Strata`, `24k` Cap)
+
+> Evaluated separately on Google Colab G4 (`RTX PRO 6000`, 96 GB VRAM) using vanilla `Niko1221/Strata` and consumer `IQ3_S`. Kept distinct from the local `2× RTX 3090` (`:18091`) results above. `GPQA-Diamond` remains **unmeasured** due to Hugging Face gated access. Local `Hard16` (16 tasks) and `5-repo Git PR` (5 repos) metrics apply specifically to those benchmark sets.
+
+### 5A. `LiveCodeBench v6` — `stratified40` (Clean Re-Verification, Commit `0b81302`)
+- **Protocol**: 40 items stratified by `(platform, difficulty)` (`seed=42`) from unused `test6.jsonl` rows (`orig_i >= 44`, `0` overlap with `head40`; AtCoder `4/5/12` + LeetCode `5/8/6`), exact-string + float-tol (`1e-6`) stdin grader, `0` infra errors, `0` `E2BIG`, `0` length caps.
+
+| Arm | Pass Config | Recorded Score (`n=40`) | Mean Tokens (`vs T1`) | Mean `tok/s` | Model Call Time | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `T1` | `lp=2` (req `T=1`) | **`34/40 (85.0%)`** | `10,027.6` (`401,105` total) | `153.5` | `2,612.2s` | LeetCode `19/19 (100%)` |
+| `T2` | `lp=2` (req `T=2`) | `33/40 (82.5%)` | `7,679.5` (`-23.4%`) | `91.6` | `3,354.0s` | `T1→T2: +0/-1` (`arc194_d`) |
+| `C_div` (`temp=0.65`) | `lp=2` (req `T=2`) | `31/40 (77.5%)` | `8,032.1` (`-19.9%`) | `91.5` | `3,511.1s` | Diversity candidate |
+| `T3_cd` (`req ω=0.15`)* | `lp=3` (req `T=3`) | `32/40 (80.0%)` | `8,291.0` (`-17.3%`) | `68.3` | `4,858.6s` | `T1→T3_cd: +0/-2` |
+| **`FLoTriS-APEX`** | `lp=2` (reuses A/B/C) | **`34/40 (85.0%)`** | `259.4` add'l (`10,376` add'l / **`970,480` E2E**) | `91.5` | `113.4s` add'l (**`11,837.1s` E2E**) | **`34/34 (100%)` pool oracle · `+1/-0` vs `T2` (`arc194_d`) · `+3/-0` vs `C_div` · tied `T1`** |
+
+- **Special-Judge Disclosure**: Two of the 6 common `atcoder/hard` failures (`arc191_c`, `abc396_e`) accept multiple valid outputs and were false negatives under exact-string grading (`34/40` is the reproducible score under that grader). **`arc191_c` is NOT a CEGIS win**: original `T2` already output the valid `(N+1, N²)` formula, and `A_base_cegis` only hardcoded the 4 public examples.
+- **Cost & Scope Disclosure**: `113.4s / 10,376 tok` is incremental APEX overhead on cached candidates; full end-to-end cost with all 3 candidate generations is **`11,837.1s / 970,480 tok`** vs. `T1`'s `2,612.2s / 401,105 tok`. For `T3_cd`, `omega=0.15` was requested while engine load logs displayed default `0.000` without per-request kernel confirmation.
+
+### 5B. `LiveCodeBench v6` — `head40` Original (`test6.jsonl` rows `0..39`, Pre-Fix Archive)
+
+| Arm | Recorded Score (`n=40`) | Mean Tokens | Model Call Time | Validity |
+| --- | ---: | ---: | ---: | --- |
+| `T1` | `37/40 (92.5%)` | `9,850.7` | `2,686.8s` | Clean (`0` infra errors, `0` caps) |
+| `T2` | `37/40 (92.5%)` | `8,310.4` (`-15.6%`) | `4,801.2s` | Clean (`0` infra errors, `0` caps) |
+| `T3_cd` | `32/40 (80.0%)` | `5,658.7` | `3,351.8s` | **Invalidated**: includes `5` `E2BIG` infra errors & mid-run resume contamination |
+| `apex` | `30/40 (75.0%)` | `4,865.3` | `2,185.8s` | **Invalidated**: includes `10` `E2BIG` infra errors & v1 resume contamination |
+
+### 5C. Colab G4 `AIME 2025` (`n=30 @ 24k`, `IQ3_S`, Vanilla `Niko1221/Strata`)
+
+| Arm | Score (`n=30`) | Mean Tokens (`vs T1`) | Mean `tok/s` | Model Call Time | Length Cap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `T1` | `28/30 (93.33%)` | `10,486.3` | `145.1` | `2,167.4s` | `0` |
+| `T2` | `26/30 (86.67%)` | `8,788.6` (`-16.2%`) | `70.6` | `3,734.0s` | `0` |
+| `T3_cd` (`req ω=0.15`) | `28/30 (93.33%)` | `8,927.1` (`-14.9%`) | `71.4` | `3,752.4s` | `0` |
+
+---
+
+## 6. Known Limits & Phase 2 Closure
 
 1. **3-bit Model Ceiling**: On `Hard16`, `sliding_quantile_heap` and `rational_rref_solver` failed hidden tests across all 3 candidates (`oracle=0`) in the clean single run.
-2. **Async Latency Profile**: Running the full 3-candidate `FLoTriS-APEX` pipeline on a single slot averages ~5 minutes (`315–337s`), making it suitable for asynchronous bug/PR verification rather than interactive chat.
-3. **Remaining External Track**: `LiveCodeBench v6 (40)` and `GPQA-Diamond (50)` (`24k`, `T1/T2/T3_cd/APEX`) are running on an external consumer `IQ3_S` Colab environment and will be merged once complete.
+2. **Where Stage 3 `FLoTriS-APEX` Pays Off**: On multi-file repo engineering (`Hard16`: `18.8% → 75.0%`) and Git PRs (`5/5`), multi-candidate verification + CEGIS yields massive gains. On 1-shot competitive coding (`LiveCodeBench v6 stratified40`), where `T1` already saturates with `0` length caps, `FLoTriS-APEX` recovers candidate misses (`+1` vs `T2`, `0` reversals) but ties `T1` (`34/40`) at `~4.5×` total call time.
+3. **Phase 2 Closed (`GPQA-Diamond` Deferred)**: Phase 2 evaluation is formally closed with all audit disclosures recorded above. `GPQA-Diamond` remains unmeasured pending gated dataset access.

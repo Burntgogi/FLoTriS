@@ -49,4 +49,8 @@ Qwen 3.8 Flash-Next (IQ3_S, 3비트 양자화)는 로컬 RTX 3090 2장(48 GB VRA
 4. 확인된 한계와 향후 검증
 - 미해결 과제: sliding_quantile_heap과 rational_rref_solver는 단일 실행에서 3후보 모두 히든 테스트를 통과하지 못했다(oracle=0). 이는 현재 3비트 IQ3_S 모델의 실측 상한선이다.
 - 지연 시간: FLoTriS-APEX는 단일 슬롯(parallel=1) 기준 과제당 평균 5분(315~337초)이 걸린다. 실시간 대화형 코딩에는 적합하지 않으며, 테스트 스위트가 있는 저장소의 비동기 버그 수정·PR 검증에 적합하다.
-- Phase 2 잔여(LiveCodeBench v6 40, GPQA-Diamond 50 @ 24k, T1/T2/T3_cd/APEX)는 Colab 소비자 IQ3_S 환경(원본 Niko1221/Strata)에서 별도 진행 중이며, 완료 즉시 docs/UPSTREAM_BENCHMARK_PLAN.md 및 README.md에 통합한다.
+- Phase 2 외부 Colab G4 트랙 (종료 — IQ3_S, 순정 Niko1221/Strata, 24k cap, 로컬 2× RTX 3090과 환경 분리):
+  - LiveCodeBench v6 stratified40 (커밋 0b81302, seed=42, orig_i >= 44, 인프라·E2BIG·cap 0): T1 34/40 (85.0%, 2,612.2s, 401k tok), T2 33/40 (82.5%, -23.4% tok), C_div 31/40 (77.5%), T3_cd 32/40 (80.0%, 요청 omega=0.15), APEX 34/40 (85.0%, 후보군 오라클 34/34, T2 대비 +1/-0 [arc194_d], T1 동률; 추가 113.4s/10.4k tok, 3후보 합산 11,837.1s/970.5k tok). 공시: arc191_c·abc396_e는 복수 정답 문자열 오채점이며 arc191_c는 CEGIS 성공으로 집계하지 않음.
+  - LiveCodeBench v6 head40 아카이브: T1 37/40, T2 37/40 정상; T3_cd (32/40, E2BIG 5건)·apex (30/40, E2BIG 10건)은 수정 전 인프라 오류로 무효.
+  - Colab AIME 2025 (30 @ 24k): T1 28/30 (93.3%), T2 26/30 (86.7%, -16.2% tok), T3_cd 28/30 (93.3%, -14.9% tok).
+  - GPQA-Diamond: HF 게이트 접근 제한으로 미평가(보류).

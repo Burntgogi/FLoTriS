@@ -193,12 +193,44 @@ flotris-proxy \
 
 > \* **`HumanEval+ Direct` 3-item difference**: Live replay confirmed `HumanEval/22` is 5/5 byte-identical (`119 tok`) across direct `:18081` and `:18091`, while `HumanEval/116` varied (`1024 / 379 tok`) even on direct `:18081` back-to-back calls — proving `--spec 4` speculative decoding / FP16 borderline nondeterminism, not a proxy bug.
 
-#### Phase 2B / 3 Remaining External Track (Consumer `IQ3_S` Colab + Vanilla `Niko1221/Strata`)
+#### Phase 2B Closed — External Colab G4 Track (`IQ3_S`, Vanilla `Niko1221/Strata`, `24k` Cap)
 
-| Phase | Target Suites | Status | Notebook |
-| --- | --- | --- | --- |
-| **Phase 2B (`24k` Gate-2)** | `LiveCodeBench v6 (40)` + `GPQA-Diamond (50)` (`T1, T2, T3_cd, APEX`) | **In Progress** | [`colab/03_colab_upstream_eval_apex.ipynb`](colab/03_colab_upstream_eval_apex.ipynb) |
-| **Phase 3 (`64k` Full, Optional)** | All 5 upstream suites, 731 items (`LCB 175`, `GPQA 198`, `AIME 30`, `HE+ 328`) | Queued | Same notebook, Cell 7 |
+> **Environment Separation & Scope**: Measured on Google Colab G4 (`RTX PRO 6000`, 96 GB VRAM) with consumer `IQ3_S` and vanilla `Niko1221/Strata` — kept strictly separate from the local `2× RTX 3090` (`:18091`) proxy runs above. `GPQA-Diamond` remains **unmeasured (deferred)** due to Hugging Face gated access. Local `Hard16` (16 tasks) and `5-repo Git PR` (5 repositories) results above are bounded to those evaluation sets.
+
+**Table 2B-1 · `LiveCodeBench v6` — `stratified40` (Clean Re-Verification, Commit [`0b81302`](https://github.com/Burntgogi/FLoTriS/commit/0b81302))**
+- **Sampling & Grader**: 40 items stratified by `(platform, difficulty)` (`seed=42`) from unused `test6.jsonl` rows (`orig_i >= 44`, `0` overlap with `head40`; AtCoder `4/5/12` + LeetCode `5/8/6`), exact-string + float-tol (`1e-6`) stdin grader, `0` infra errors, `0` `E2BIG`, `0` length caps.
+
+| Arm | Server Pass Config | Recorded Score (`n=40`) | Mean Tokens (`vs T1`) | Mean `tok/s` | Model Call Time (Total) | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `T1` (Baseline) | `--loop-passes 2` (req `T=1`) | **`34/40 (85.0%)`** | `10,027.6` (`401,105` total) | `153.5` | `2,612.2s` | LeetCode `19/19 (100%)` |
+| `T2` | `--loop-passes 2` (req `T=2`) | `33/40 (82.5%)` | `7,679.5` (`-23.4%`) | `91.6` | `3,354.0s` | `T1→T2: +0/-1` (lost `arc194_d`) |
+| `C_div` (`temp=0.65`) | `--loop-passes 2` (req `T=2`) | `31/40 (77.5%)` | `8,032.1` (`-19.9%`) | `91.5` | `3,511.1s` | Diversity candidate |
+| `T3_cd` (`req ω=0.15`)* | `--loop-passes 3` (req `T=3`) | `32/40 (80.0%)` | `8,291.0` (`-17.3%`) | `68.3` | `4,858.6s` | `T1→T3_cd: +0/-2` (`arc192_a`, `arc194_b`) |
+| **`FLoTriS-APEX`** | `--loop-passes 2` (reuses `T2/T3_cd/C_div`) | **`34/40 (85.0%)`** | `259.4` add'l (`10,376` add'l / **`970,480` E2E**) | `91.5` | `113.4s` add'l (**`11,837.1s` E2E**) | **`34/34 (100%)` pool oracle · `+1/-0` vs `T2` (`arc194_d`) · `+3/-0` vs `C_div` · tied `T1` (`+0/-0`)** |
+
+> **Audit Disclosures (`stratified40`)**:
+> 1. **Special-Judge False Negatives**: All 6 common misses are `atcoder/hard`; two (`arc191_c`, `abc396_e`) allow multiple valid outputs and were false negatives under exact-string grading (`34/40` is the reproducible score under that grader; official special-judge re-grading is tracked separately). **`arc191_c` is NOT counted as a CEGIS rescue**: original `T2` already printed the valid formula `(N+1, N²)`, while the promoted `A_base_cegis` only hardcoded the 4 public examples.
+> 2. **Full Cost vs. Incremental Cost**: `apex`'s `113.4s / 10,376 tok` covers incremental verification calls only (reusing `T2 + T3_cd + C_div` candidates); full end-to-end cost including all 3 candidate generations is **`11,837.1s / 970,480 tok`** vs. `T1`'s `2,612.2s / 401,105 tok` (sum of model call times). On 1-shot competitive programming where `T1` already hits `0` length caps, `FLoTriS-APEX` recovers candidate errors (`+1` vs `T2`, `0` reversals) but ties `T1` at much higher total compute.
+> 3. **\*`T3_cd` Omega Log Note**: Requests passed `loop_cd_omega=0.15`; engine load logs showed default `0.000` and did not emit per-request kernel omega confirmation.
+
+**Table 2B-2 · `LiveCodeBench v6` — `head40` Original (`test6.jsonl` rows `0..39`, Pre-Fix Archive)**
+
+| Arm | Recorded Score (`n=40`) | Mean Tokens | Total Call Time | Status / Validity |
+| --- | ---: | ---: | ---: | --- |
+| `T1` | `37/40 (92.5%)` | `9,850.7` | `2,686.8s` | Clean (`0` infra errors, `0` caps) |
+| `T2` | `37/40 (92.5%)` | `8,310.4` (`-15.6%`) | `4,801.2s` | Clean (`0` infra errors, `0` caps) |
+| `T3_cd` | `32/40 (80.0%)` | `5,658.7` | `3,351.8s` | **Invalidated (infra error)**: includes `5` `E2BIG` errors & mid-run resume contamination |
+| `apex` | `30/40 (75.0%)` | `4,865.3` | `2,185.8s` | **Invalidated (infra error)**: includes `10` `E2BIG` errors & v1 resume contamination |
+
+**Table 2B-3 · Colab G4 `AIME 2025` (`n=30 @ 24k`, `IQ3_S`, Vanilla `Niko1221/Strata`)**
+
+| Arm | Score (`n=30`) | Mean Tokens (`vs T1`) | Mean `tok/s` | Total Call Time | Length Cap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `T1` | `28/30 (93.33%)` | `10,486.3` | `145.1` | `2,167.4s` | `0` |
+| `T2` | `26/30 (86.67%)` | `8,788.6` (`-16.2%`) | `70.6` | `3,734.0s` | `0` |
+| `T3_cd` (`req ω=0.15`) | `28/30 (93.33%)` | `8,927.1` (`-14.9%`) | `71.4` | `3,752.4s` | `0` |
+
+> **Phase 2 Closure Status**: **Closed** (`HumanEval+ Direct/Think`, local + Colab `AIME 2025`, and audited `LiveCodeBench v6 stratified40` complete; `GPQA-Diamond` gated/deferred; optional `64k` Phase 3 deferred). Notebook: [`colab/03_colab_upstream_eval_apex.ipynb`](colab/03_colab_upstream_eval_apex.ipynb).
 
 ---
 

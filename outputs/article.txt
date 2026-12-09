@@ -48,4 +48,8 @@ An asynchronous verification pipeline built for high-stakes multi-file bugs and 
 4. Confirmed Limits & Remaining Track
 - Model ceiling: sliding_quantile_heap and rational_rref_solver failed hidden tests across all 3 candidates (oracle=0) in the clean single run.
 - Latency: Full 3-candidate FLoTriS-APEX averages ~5 min (315–337s) on a single slot; intended for async bug/PR verification, not interactive chat.
-- Remaining Phase 2 benchmarks (LiveCodeBench v6 40, GPQA-Diamond 50 @ 24k, T1/T2/T3_cd/APEX) are running on consumer IQ3_S Colab with vanilla Niko1221/Strata and will be integrated upon completion.
+- Phase 2 External Colab G4 Track (Closed — IQ3_S, vanilla Niko1221/Strata, 24k cap, separate from local 2x RTX 3090):
+  - LiveCodeBench v6 stratified40 (commit 0b81302, seed=42, orig_i >= 44, 0 infra/E2BIG/caps): T1 34/40 (85.0%, 2,612.2s, 401k tok), T2 33/40 (82.5%, -23.4% tok), C_div 31/40 (77.5%), T3_cd 32/40 (80.0%, req omega=0.15), APEX 34/40 (85.0%, 34/34 pool oracle, +1/-0 vs T2 on arc194_d, tied T1; add'l 113.4s/10.4k tok, full E2E 11,837.1s/970.5k tok). Note: arc191_c & abc396_e are exact-string false negatives on multi-answer problems; arc191_c is NOT counted as a CEGIS win.
+  - LiveCodeBench v6 head40 archive: T1 37/40, T2 37/40 clean; T3_cd (32/40, 5 E2BIG) & apex (30/40, 10 E2BIG) invalidated by pre-fix infra errors.
+  - Colab AIME 2025 (30 @ 24k): T1 28/30 (93.3%), T2 26/30 (86.7%, -16.2% tok), T3_cd 28/30 (93.3%, -14.9% tok).
+  - GPQA-Diamond: unmeasured (deferred due to HF gated access).
