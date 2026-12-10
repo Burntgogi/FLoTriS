@@ -191,7 +191,7 @@ flotris-proxy \
 ## Empirical Results
 
 <p align="center">
-  <a href="outputs/benchmark-plain.md"><img src="assets/benchmark-summary.png" alt="FLoTriS Empirical Benchmarks One-Page Overview — Hard16 4.0x, Git PR 5/5, AIME 2025 96.7%, HumanEval+ Think 95.1%" width="100%"></a>
+  <a href="outputs/benchmark-plain.md"><img src="assets/benchmark-summary.png" alt="FLoTriS v0.2.0-beta.1 Empirical Benchmarks — Qwen 3.8 Fn & Qwen4 35B (Hard16 4.0x / IQ3_XXS 1.67x Auto-Salvage / Multi-Lang PR Run 1 10/10)" width="100%"></a>
 </p>
 
 > Full tables, misapplied ablation controls, and the 4 empirical design laws are summarized in [outputs/benchmark-plain.md](outputs/benchmark-plain.md).

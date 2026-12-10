@@ -190,7 +190,7 @@ flotris-proxy \
 ## 실측 검증 결과
 
 <p align="center">
-  <a href="outputs/benchmark-plain.ko.md"><img src="assets/benchmark-summary.ko.png" alt="FLoTriS 실측 벤치마크 1장 요약 — 멀티파일 4.0×, Git PR 5/5, AIME 2025 96.7%, HumanEval+ Think 95.1%" width="100%"></a>
+  <a href="outputs/benchmark-plain.ko.md"><img src="assets/benchmark-summary.ko.png" alt="FLoTriS v0.2.0-beta.1 실측 벤치마크 1장 요약 — Qwen 3.8 Fn & Qwen4 35B (Hard16 4.0× · IQ3_XXS 1.67× Auto-Salvage · 다언어 PR Run 1 10/10)" width="100%"></a>
 </p>
 
 > 상세 비교표와 4가지 실측 설계 법칙은 [outputs/benchmark-plain.ko.md](outputs/benchmark-plain.ko.md)에서 한눈에 확인할 수 있습니다.
