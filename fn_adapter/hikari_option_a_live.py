@@ -119,6 +119,15 @@ class _StrataExactCounter:
         return max(1, len(ids))
 
 
+class _CharHeuristicCounter:
+    """Zero-dependency approximate prefill counter for OpenAI-compatible servers without local tokenizer files."""
+
+    def count(self, body: dict) -> int:
+        raw = json.dumps(body.get("messages") or [], ensure_ascii=False)
+        tools = json.dumps(body.get("tools") or [], ensure_ascii=False)
+        return max(1, (len(raw) + len(tools)) // 3)
+
+
 class StrataHTTPBackend:
     """OpenAI-compatible HTTP backend for Hikari Strata (`launcher.py` / `proxy_server.py`)."""
 
@@ -127,7 +136,7 @@ class StrataHTTPBackend:
         base_url: str,
         model: str,
         *,
-        tokenizer_dir: Path,
+        tokenizer_dir: Path | None = None,
         strata_terminal_dir: Path | None = None,
         pack_tokenizer_dir: Path | None = None,
         api_key: str = "",
@@ -163,11 +172,23 @@ class StrataHTTPBackend:
             "explicit_override": 0,
         }
         self._strata_counter: _StrataExactCounter | None = None
-        self._fallback_counter: _SimpleTokenizerCounter | None = None
+        self._fallback_counter: _SimpleTokenizerCounter | _CharHeuristicCounter | None = None
+        self.exact_prefill_counter: bool = False
         if strata_terminal_dir is not None and pack_tokenizer_dir is not None:
-            self._strata_counter = _StrataExactCounter(strata_terminal_dir, pack_tokenizer_dir)
-        else:
-            self._fallback_counter = _SimpleTokenizerCounter(tokenizer_dir)
+            try:
+                self._strata_counter = _StrataExactCounter(strata_terminal_dir, pack_tokenizer_dir)
+                self.exact_prefill_counter = True
+            except Exception:
+                self._strata_counter = None
+        if self._strata_counter is None:
+            if tokenizer_dir is not None and (tokenizer_dir / "tokenizer.json").is_file() and (tokenizer_dir / "chat_template.jinja").is_file():
+                try:
+                    self._fallback_counter = _SimpleTokenizerCounter(tokenizer_dir)
+                    self.exact_prefill_counter = True
+                except Exception:
+                    self._fallback_counter = _CharHeuristicCounter()
+            else:
+                self._fallback_counter = _CharHeuristicCounter()
 
     def start_attempt(self, *, seed: int, timeout_s: float) -> None:
         if timeout_s <= 0:

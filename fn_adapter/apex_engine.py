@@ -113,6 +113,35 @@ def _merge_warm_edits(
     return {k: v for k, v in merged.items() if k in orig_src and orig_src[k] != v}
 
 
+def apex_config_for_backend(
+    caps: BackendCapabilities,
+    *,
+    base: ApexConfig = ApexConfig(),
+) -> ApexConfig:
+    """Adapt candidate diversity axes when the backend does not support `super_scale`."""
+    if caps.supports_super_scale:
+        return base
+    return ApexConfig(
+        min_clean_exit_tests=base.min_clean_exit_tests,
+        require_min_candidates_for_early_exit=base.require_min_candidates_for_early_exit,
+        auto_salvage_public_passing_checkpoint=base.auto_salvage_public_passing_checkpoint,
+        max_test_workers=base.max_test_workers,
+        enable_cegis_repair=base.enable_cegis_repair,
+        enable_differential_tiebreak=base.enable_differential_tiebreak,
+        enable_warm_handoff=base.enable_warm_handoff,
+        enable_anti_hardcoding=base.enable_anti_hardcoding,
+        stage1_spec=("C_diverse", 0.0, 0.65, 101),
+        stage2_specs=(
+            ("A_base", 0.0, 0.0, 42),
+            ("B_analytical", 0.0, 0.35, 7),
+        ),
+        rescue_specs=(
+            ("R1_warm_div", 0.0, 0.65, 202),
+            ("R2_warm_ana", 0.0, 0.35, 303),
+        ),
+    )
+
+
 def run_candidate_episode(
     task: RealisticTask,
     *,
@@ -122,9 +151,9 @@ def run_candidate_episode(
     base_url: str,
     model: str,
     api_key: str,
-    tokenizer_dir: Path,
-    strata_terminal_dir: Path,
-    pack_tokenizer_dir: Path,
+    tokenizer_dir: Path | None = None,
+    strata_terminal_dir: Path | None = None,
+    pack_tokenizer_dir: Path | None = None,
     super_scale: float,
     temperature: float,
     seed: int,
@@ -167,6 +196,7 @@ def run_candidate_episode(
         hidden_grader=_capture_only,
         enable_scratch_python=True,
         trajectory_out=traj,
+        allow_inexact_prefill=not getattr(backend, "exact_prefill_counter", True),
     )
     dt = time.monotonic() - t0
     ref_task = orig_task or task
@@ -628,16 +658,18 @@ def run_apex_suite(
     base_url: str,
     model: str,
     api_key: str,
-    tokenizer_dir: Path,
-    strata_terminal_dir: Path,
-    pack_tokenizer_dir: Path,
+    tokenizer_dir: Path | None = None,
+    strata_terminal_dir: Path | None = None,
+    pack_tokenizer_dir: Path | None = None,
     out_dir: Path,
     config: ApexConfig = ApexConfig(),
     backend_caps: BackendCapabilities | None = None,
+    resume: bool = True,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, Any]] = []
     caps = backend_caps or infer_backend_capabilities(model)
+    eff_config = apex_config_for_backend(caps, base=config)
 
     def _run_cand(task_arg: RealisticTask, **kw: Any) -> CandidateRunResult:
         return run_candidate_episode(
@@ -653,9 +685,20 @@ def run_apex_suite(
         )
 
     for task in tasks:
+        ckpt_path = out_dir / f"{suite_name}__{task.task_id}.json"
+        if resume and ckpt_path.is_file():
+            rec = json.loads(ckpt_path.read_text(encoding="utf-8"))
+            rows.append(rec)
+            print(
+                f"[APEX:{suite_name.upper():7s}] {task.task_id:24s} "
+                f"RESUMED chosen={rec['chosen']:14s} PASS={int(rec['chosen_pass'])} "
+                f"oracle={int(rec['oracle_pass'])}",
+                flush=True,
+            )
+            continue
         rec = run_apex_task(
             task,
-            config=config,
+            config=eff_config,
             run_candidate=_run_cand,
             gen_spec_tests=lambda t: generate_spec_tests_via_http(
                 t, base_url=base_url, model=model, api_key=api_key, seed=42, temperature=0.0, caps=caps
@@ -671,7 +714,7 @@ def run_apex_suite(
             ),
         )
         rows.append(rec)
-        (out_dir / f"{suite_name}__{task.task_id}.json").write_text(
+        ckpt_path.write_text(
             json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf-8"
         )
         print(
@@ -716,9 +759,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="APEX 2-Stage Adaptive CEGIS + Differential + Warm-Handoff Evaluator")
     ap.add_argument("--base-url", default="http://127.0.0.1:18081")
     ap.add_argument("--model", default="qwen3.8-flash-next-iq3_s-dual")
-    ap.add_argument("--tokenizer-dir", type=Path, required=True)
-    ap.add_argument("--strata-terminal-dir", type=Path, required=True)
-    ap.add_argument("--pack-tokenizer-dir", type=Path, required=True)
+    ap.add_argument("--tokenizer-dir", type=Path, default=None)
+    ap.add_argument("--strata-terminal-dir", type=Path, default=None)
+    ap.add_argument("--pack-tokenizer-dir", type=Path, default=None)
+    ap.add_argument("--no-resume", action="store_true", help="Re-run tasks even if per-task JSON checkpoint exists")
     ap.add_argument("--suites", default="unseen6,hard10")
     ap.add_argument("--tasks", default="", help="Optional comma-separated subset of task_ids")
     ap.add_argument("--out", type=Path, required=True)
@@ -742,7 +786,7 @@ def main() -> None:
                 base_url=args.base_url, model=args.model, api_key=api_key,
                 tokenizer_dir=args.tokenizer_dir, strata_terminal_dir=args.strata_terminal_dir,
                 pack_tokenizer_dir=args.pack_tokenizer_dir, out_dir=args.out / "unseen6",
-                config=config, backend_caps=caps,
+                config=config, backend_caps=caps, resume=not args.no_resume,
             )
     if "hard10" in suites:
         tlist = [t for t in HARD_AGENT_TASKS if not task_filter or t.task_id in task_filter]
@@ -752,7 +796,7 @@ def main() -> None:
                 base_url=args.base_url, model=args.model, api_key=api_key,
                 tokenizer_dir=args.tokenizer_dir, strata_terminal_dir=args.strata_terminal_dir,
                 pack_tokenizer_dir=args.pack_tokenizer_dir, out_dir=args.out / "hard10",
-                config=config, backend_caps=caps,
+                config=config, backend_caps=caps, resume=not args.no_resume,
             )
     (args.out / "overall_apex_summary.json").write_text(
         json.dumps(overall, indent=2, ensure_ascii=False), encoding="utf-8"

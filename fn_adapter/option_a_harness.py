@@ -104,7 +104,13 @@ def _count(value):
 class BudgetTracker:
     """One cumulative ledger. Attempts share all counters and the original clock."""
 
-    def __init__(self, task: RealisticTask, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        task: RealisticTask,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        allow_inexact_prefill: bool = False,
+    ):
         limits = (task.total_gen_token_budget, task.total_prefill_token_budget,
                   task.total_tool_call_budget, task.max_turns, task.max_turn_tokens)
         if not all(_count(n) and n > 0 for n in limits):
@@ -113,6 +119,7 @@ class BudgetTracker:
             raise ValueError("invalid wall limit")
         self.task = task
         self.clock = clock
+        self._allow_inexact_prefill = bool(allow_inexact_prefill)
         self.started = clock()
         self.deadline = self.started + task.wall_clock_budget_s
         self.generation_limit = task.total_gen_token_budget
@@ -164,8 +171,10 @@ class BudgetTracker:
             raise BackendAccountingError("missing or invalid measured token usage")
         self.generated += reply.completion_tokens
         self.prefill += reply.prompt_tokens
-        if reply.prompt_tokens != prefill or reply.completion_tokens > cap:
+        if (not self._allow_inexact_prefill and reply.prompt_tokens != prefill) or reply.completion_tokens > cap:
             raise BackendAccountingError("backend exceeded max_tokens or disagreed with exact prefill")
+        if self._allow_inexact_prefill and self.prefill > self.task.total_prefill_token_budget:
+            raise BudgetExceeded("P")
         self.time_left()
 
     def charge_tool(self):
@@ -424,6 +433,7 @@ def run_option_a_arm(
     enable_scratch_python: bool = False,
     enable_spec_audit: bool = False,
     trajectory_out: dict | None = None,
+    allow_inexact_prefill: bool = False,
 ) -> EpisodeResult:
     """Execute one policy pass@1 episode. Only the independent grader sees hidden.
 
@@ -433,7 +443,7 @@ def run_option_a_arm(
     record_commit can persist the selected SHA-256 to the experiment journal
     before the grader opens its checkout. An unsuccessful journal write aborts grading.
     """
-    tracker = BudgetTracker(task, clock)
+    tracker = BudgetTracker(task, clock, allow_inexact_prefill=allow_inexact_prefill)
     arm = Arm(arm)
     options = dict(options or {})
     agent_options = dict(agent_options or {})
