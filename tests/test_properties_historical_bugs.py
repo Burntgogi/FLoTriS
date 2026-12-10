@@ -308,8 +308,11 @@ def test_hist_c7b9e5a_lcb_jsonl_loader_handles_blanks_and_limit(n_items: int, li
             lines.append(json.dumps(row))
         p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-        import huggingface_hub
-        with patch.object(huggingface_hub, "hf_hub_download", return_value=str(p)):
+        import sys
+        import types
+
+        fake_hf = types.SimpleNamespace(hf_hub_download=lambda *args, **kwargs: str(p))
+        with patch.dict(sys.modules, {"huggingface_hub": fake_hf}):
             loaded = load_suite_items("livecodebench", limit=limit)
         want_n = min(n_items, limit) if limit > 0 else n_items
         assert len(loaded) == want_n

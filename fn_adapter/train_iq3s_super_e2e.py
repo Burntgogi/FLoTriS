@@ -28,17 +28,23 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import torch
+
+_TORCH_IMPORT_ERROR: ModuleNotFoundError | None = None
+try:
+    import torch
+    from fn_adapter.local_super_trainer import chunked_vocab_ce_kl_loss
+    from fn_adapter.real_iq3s_trainer import (
+        ExactIQ3SSuperSharedExpertTrainer,
+        chunked_vocab_contrastive_margin_loss,
+        load_gguf_tensors,
+        load_strata_dense_tensors,
+        load_tap_record,
+    )
+except ModuleNotFoundError as _exc:
+    torch = None  # type: ignore[assignment]
+    _TORCH_IMPORT_ERROR = _exc
 
 from fn_adapter.adaptive_plugin import compute_caa_steering_vector, last_turn_had_error
-from fn_adapter.local_super_trainer import chunked_vocab_ce_kl_loss
-from fn_adapter.real_iq3s_trainer import (
-    ExactIQ3SSuperSharedExpertTrainer,
-    chunked_vocab_contrastive_margin_loss,
-    load_gguf_tensors,
-    load_strata_dense_tensors,
-    load_tap_record,
-)
 from fn_adapter.train_coding_suite import eval_excluded_families
 
 
@@ -654,6 +660,10 @@ def main() -> None:
     ap.add_argument("--tap-only", action="store_true", help="Only capture taps and exit (before freeing GPU VRAM for training)")
     ap.add_argument("--train-only", action="store_true", help="Use cached taps and run PyTorch GPU training (skip live Strata verify)")
     args = ap.parse_args()
+    if _TORCH_IMPORT_ERROR is not None:
+        raise ModuleNotFoundError(
+            "Optional dependency `torch` is required to run training (pip install 'flotris[train]')"
+        ) from _TORCH_IMPORT_ERROR
 
     from fn_adapter.bench_realistic import build_realistic_tools
 

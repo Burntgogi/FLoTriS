@@ -24,17 +24,24 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
-import torch
-import torch.nn.functional as F
 
-from .caa_cvec import compute_hc_shared_caa_directions, sweep_cvec_exact_l47, write_strata_cvec_gguf
-from .local_super_trainer import chunked_vocab_ce_kl_loss
-from .real_iq3s_trainer import (
-    ExactIQ3SSuperSharedExpertTrainer,
-    load_gguf_tensors,
-    load_strata_dense_tensors,
-    load_tap_record,
-)
+_TORCH_IMPORT_ERROR: ModuleNotFoundError | None = None
+try:
+    import torch
+    import torch.nn.functional as F
+    from .caa_cvec import compute_hc_shared_caa_directions, sweep_cvec_exact_l47, write_strata_cvec_gguf
+    from .local_super_trainer import chunked_vocab_ce_kl_loss
+    from .real_iq3s_trainer import (
+        ExactIQ3SSuperSharedExpertTrainer,
+        load_gguf_tensors,
+        load_strata_dense_tensors,
+        load_tap_record,
+    )
+except ModuleNotFoundError as _exc:
+    torch = None  # type: ignore[assignment]
+    F = None  # type: ignore[assignment]
+    _TORCH_IMPORT_ERROR = _exc
+
 from .train_coding_suite import eval_excluded_families
 from .train_iq3s_super_e2e import (
     extract_failure_neg_indices,
@@ -419,6 +426,10 @@ def main() -> None:
     ap.add_argument("--tap-only", action="store_true")
     ap.add_argument("--train-only", action="store_true")
     args = ap.parse_args()
+    if _TORCH_IMPORT_ERROR is not None:
+        raise ModuleNotFoundError(
+            "Optional dependency `torch` is required to run GRPO training (pip install 'flotris[train]')"
+        ) from _TORCH_IMPORT_ERROR
 
     from .bench_realistic import build_realistic_tools
 
