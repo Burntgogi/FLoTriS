@@ -314,7 +314,7 @@ def verify_dense_spine_invariants(
     require_full_300: bool = True,
     max_rank: int = STRATA_MAX_LORA_RANK,
 ) -> dict[str, Any]:
-    """Pre-train / pre-export assertion gate from qwen38_fn_harness_adapter_design.md Section 5.2."""
+    """Pre-train / pre-export assertion gate for the super adapter (shape, rank and frozen-spine checks)."""
     expected = set(expected_dense_spine_modules(with_model_prefix=True))
     expected_no_prefix = set(expected_dense_spine_modules(with_model_prefix=False))
     total_params = 0

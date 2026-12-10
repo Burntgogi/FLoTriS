@@ -563,27 +563,52 @@ def run_apex_task(
 
                 # Breakthrough 3: Behavioral Differential Oracle Tie-Breaker
                 if len(tied) >= 2 and config.enable_differential_tiebreak:
-                    p1, p2 = tied[0], tied[1]
                     diff_meta["differential_triggered"] = True
-                    diff_src = gen_diff_tests(task, p1.edits, p2.edits)
-                    diff_tests = split_pytest_functions(diff_src)
+                    # Generate differential tests from at most 2 pairs (tied[0] vs tied[1] and, for a
+                    # 3+-way tie, tied[0] vs tied[2]) to bound LLM cost; merge + de-duplicate them, then
+                    # evaluate EVERY tied candidate on the same combined suite (none is excluded).
+                    pairs = [(tied[0], tied[1])] + ([(tied[0], tied[2])] if len(tied) >= 3 else [])
+                    diff_meta["differential_pairs"] = [[a.name, b.name] for a, b in pairs]
+                    existing_names = {nm for nm, _ in tests}
+                    seen_src: set[str] = set()
+                    diff_tests: list[tuple[str, str]] = []
+                    for pa, pb in pairs:
+                        for nm, src in split_pytest_functions(gen_diff_tests(task, pa.edits, pb.edits)):
+                            key = src.strip()
+                            if key in seen_src:
+                                continue
+                            seen_src.add(key)
+                            while nm in existing_names:  # never shadow a spec/meta test id
+                                nm = f"{nm}_dup"
+                            existing_names.add(nm)
+                            diff_tests.append((nm, src))
                     if diff_tests:
-                        _, dpass1, _ = _eval_patch_against_tests(
-                            task, p1.edits, diff_tests, max_workers=config.max_test_workers, runner=test_runner
-                        )
-                        _, dpass2, _ = _eval_patch_against_tests(
-                            task, p2.edits, diff_tests, max_workers=config.max_test_workers, runner=test_runner
-                        )
-                        d_valid_names = dpass1 | dpass2
-                        d_sc1 = len(dpass1 & d_valid_names)
-                        d_sc2 = len(dpass2 & d_valid_names)
+                        d_outs_by: dict[str, list[TestOutcome]] = {}
+                        d_pass_by: dict[str, set[str]] = {}
+                        for pt in tied:
+                            d_outs, d_pass, _ = _eval_patch_against_tests(
+                                task, pt.edits, diff_tests, max_workers=config.max_test_workers, runner=test_runner
+                            )
+                            d_outs_by[pt.name] = list(d_outs)
+                            d_pass_by[pt.name] = set(d_pass)
+                        d_valid_names: set[str] = set().union(*d_pass_by.values())
+                        d_scores = {nm: len(ps & d_valid_names) for nm, ps in d_pass_by.items()}
                         diff_meta["differential_valid"] = len(d_valid_names)
-                        diff_meta["differential_scores"] = {p1.name: d_sc1, p2.name: d_sc2}
-                        scores_by_name[p1.name] += d_sc1
-                        scores_by_name[p2.name] += d_sc2
-                        valid_tests += len(d_valid_names)
+                        diff_meta["differential_scores"] = dict(d_scores)
+                        for nm, sc in d_scores.items():
+                            scores_by_name[nm] += sc
+                        # Register passing differential tests as CodeT-valid so the final CEGIS Strict
+                        # Pareto gate also protects them (a repair may not regress a differential test).
+                        valid_names |= d_valid_names
+                        valid_tests = len(valid_names)
+                        for nm in d_pass_by:
+                            pass_sets[nm] = pass_sets[nm] | d_pass_by[nm]
+                            outcomes_by_name[nm] = list(outcomes_by_name[nm]) + d_outs_by[nm]
+                        tests = list(tests) + diff_tests
                         total_generated += len(diff_tests)
-                        stage_path.append(f"diff_tiebreak:{p1.name}={d_sc1}_vs_{p2.name}={d_sc2}")
+                        stage_path.append(
+                            "diff_tiebreak:" + "_vs_".join(f"{nm}={sc}" for nm, sc in d_scores.items())
+                        )
 
                 chosen_patch = max(unique_elig, key=lambda p: scores_by_name[p.name])
                 anchor_name = unique_elig[0].name

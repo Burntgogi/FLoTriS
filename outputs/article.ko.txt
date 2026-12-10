@@ -1,4 +1,4 @@
-FLoTriS — Qwen 3.8 Flash-Next 3단 루프 변속 프록시 & 자체 설계 FLoTriS-APEX 검증 엔진 (핵심 정리, v0.2.0)
+FLoTriS — 로컬 OpenAI 호환 LLM용 모델 비의존 루프 변속 프록시 & 자체 설계 FLoTriS-APEX 검증 엔진 (핵심 정리, v0.2.0-beta.1)
 
 1. 이 제작물이 해결하는 문제
 Qwen 3.8 Flash-Next (IQ3_S, 3비트 양자화)는 로컬 RTX 3090 2장(48 GB VRAM)에서 API 비용 없이 동작하는 125B급 MoE 모델이다.
@@ -34,7 +34,14 @@ v0.2.0 추가 기능:
 8) 다언어 LanguageAdapter APEX (--language): Python(pytest)과 JavaScript/Node(node --test, 외부 의존성 0, ESM/CJS; Node >= 18, 오프라인 검증 Node 22 [v22.23.5] · 라이브 검증 Node 24 [v24.22.1])는 전체 파이프라인을 지원한다. Go(go test)와 Rust(cargo test) 어댑터는 파서·분류기 단위 테스트와 fail-closed 툴체인 점검을 갖췄지만 라이브 검증은 아직 하지 않았다.
 9) AST/토큰 기반 하드코딩 방지 게이트(기본 활성): 실패 테스트 입력을 기대 출력으로 매핑하는 리터럴 테이블·분기를 새로 추가한 CEGIS 수리는 rejected_hardcoding_overfit으로 거부한다.
 
-3. 실측 검증 결과 (외부 독립 pytest, 히든 테스트 누수 0%)
+v0.2.0-beta.1 추가 사항 (릴리스 하드닝):
+10) HTTP APEX 엔드포인트 기본 비활성: POST /fn-proxy/apex-verify와 /fn-proxy/apex-repo-verify는 프록시를 --enable-apex-http로 시작하지 않으면 403을 반환한다. 활성화하면 Bearer 토큰(--apex-auth-token-env가 가리키는 환경 변수, 기본 FLOTRIS_APEX_TOKEN, 없으면 stderr에만 출력되는 일회성 토큰), Content-Type: application/json(아니면 415), Origin 헤더 없음(브라우저 요청은 403)을 요구한다. 토큰은 업스트림으로 전달되지 않는다.
+11) 셸 없는 테스트 명령 실행: shlex 파싱 후 shell=False로 실행하고, 셸 메타문자는 거부한다(HTTP 400). Windows .cmd/.bat 셔임에는 배치에서 위험한 인자를 넘기지 않으며, 하위 프로세스에는 허용 목록에 있는 환경 변수만 전달한다(프록시 환경의 API 키·토큰은 넘어가지 않는다).
+12) Fail-closed 패치 적용: 파일 삭제·이름 변경·복사·모드 변경 diff, 바이너리 패치, NUL 바이트, UTF-8이 아닌 결과는 거부한다. CRLF 파일은 CRLF를 유지하고 --apply는 바이트 그대로 쓴다. 공개 테스트를 통과한 후보가 없으면 --apply를 거부하고 flotris-apex는 종료 코드 1을 반환한다.
+13) 동점 처리 수정: 3자 이상 동점에서 tied[:2]만 비교하던 버그를 고쳤다. 차분 LLM 호출은 최대 2회(tied[0] vs tied[1], tied[0] vs tied[2])이며, 병합한 테스트로 동점 후보 전원을 채점한다.
+14) 알 수 없는 모델 ID의 기본 백엔드 계열은 openai_generic(루프 필드 없음)이다. 루프 동작은 qwen3.8 / qwen38 / flash-next / looped 이름이거나 --backend-family qwen38_looped를 지정했을 때만 추론한다. 업스트림 연결 실패는 JSON 502, 타임아웃은 504로 응답한다.
+
+3. 실측 검증 결과 (Historical: Qwen 3.8 Flash-Next, 외부 독립 pytest, 히든 테스트 누수 0%; 원본 로그 미포함)
 - 자체 멀티파일 고난도 16과제 (로컬 2× RTX 3090, IQ3_S):
   - 기준선 (Stock T=1): 3/16 (18.8%) — hard10 3/10 (30.0%), unseen6 0/6 (0.0%).
   - 2단 위임 개별 솔버 (동일 실행): A_base 9/16 (56.3%), B_super 8/16 (50.0%), C_diverse 9/16 (56.3%).
@@ -49,7 +56,7 @@ v0.2.0 추가 기능:
   - 5종 범용 Git PR 라이브 검증: 클린 후보 4종 4/4 (100%) 오라클 포획 + 전원 버그 5번째 저장소 Unanimous-Failure Pareto CEGIS 자가 치유(20/23 → 23/23, 42.58s)로 최종 5/5 (100%) 히든 통과, 원본 무수정 5/5.
   - 일반 한국어·수학·비전 3-Probe: 3/3 통과.
   - 비사고 직접 코딩 direct8: 6/8 (기존 대비 회귀 0%).
-  - 로컬 자동화 테스트: v0.2.0 기준 pytest 362 passed (v0.1.0-beta.1 당시 130 passed).
+  - 로컬 자동화 테스트: v0.2.0-beta.1 기준 pytest 533 passed (클린 Python 3.11: 439 passed, 9 skipped; v0.2.0은 362, v0.1.0-beta.1은 130).
 
 4. 확인된 한계와 향후 검증
 - 미해결 과제: sliding_quantile_heap과 rational_rref_solver는 단일 실행에서 3후보 모두 히든 테스트를 통과하지 못했다(oracle=0). 이는 현재 3비트 IQ3_S 모델의 실측 상한선이다.
@@ -61,8 +68,14 @@ v0.2.0 추가 기능:
   - Colab AIME 2025 (30 @ 24k): T1 28/30 (93.3%), T2 26/30 (86.7%, -16.2% tok), T3_cd 28/30 (93.3%, -14.9% tok).
   - GPQA-Diamond: HF 게이트 접근 제한으로 미평가(보류).
 
-5. Phase C: 모델 비의존 & 다언어 10개 저장소 라이브 검증 (v0.2.0)
+5. Phase C: 모델 비의존 & 다언어 10개 저장소 라이브 검증 (v0.2.0, 동봉 아티팩트)
 구성: Qwen4-35B-A3B UD-Q8_K_XL, Strata 0.1.77 (DFlash2, --loop-adapter 없음), 2× RTX 3090, 커밋 87c0c74, 백엔드 계열 qwen4_moe. 소형 저장소 10개(Python pytest 5개 + JavaScript ESM node --test 5개), 히든 테스트 비공개. 원자료: outputs/qwen4_35b_multilang_pr_eval.json.
 - Run 1 (의도적 결함 후보를 포함한 고정 후보): 앵커 1/10 (10%) -> 후보군 오라클 6/10 (60%) -> FLoTriS-APEX 10/10 (100%). matched_expected_choice 10/10, 역전 0, 원본 무수정 10/10, 오류 0. 모든 후보가 실패한 저장소 4개를 모두 Unanimous-Failure Pareto CEGIS로 구제(py_ledger_cegis +3, py_antihack_trap +7, js_invoice_cegis +11, js_antihack_trap +3 — 마지막은 8 vs 9 Differential 동점 해소 후). py_semver_range 수리안은 공개 테스트에 실패해 거부. 총 246.55초(저장소당 24.7초), LLM 호출 30회, 92,733 토큰.
 - Run 2 (--generate-candidates, 전체 E2E): 앵커 10/10 (100%) -> FLoTriS-APEX 10/10 (100%). Differential 8회 작동 중 역전 0, js_invoice_cegis에서 CEGIS +1 승격 1건. 총 378.83초(저장소당 37.9초), LLM 호출 63회, 144,053 토큰.
 - 공시: 8비트 Qwen4-35B-A3B는 이 소형 저장소 10개를 단독으로 이미 모두 풀기 때문에 Run 2의 순증은 +0이다. Run 2는 비루프 백엔드에서의 무회귀 안전성과 프로토콜 호환성을 보여 주며, 회복 효과(앵커 대비 +90 pp, 후보군 오라클 대비 +40 pp)는 결함 후보를 넣은 Run 1에서 나온다. 라이브 모드는 오프라인 누수 감사와 오프라인 하드코딩 트랩·대조를 실행하지 않는다. 실행마다 1회 호출이 토큰 한도에서 잘렸다. 라이브 실행 검증은 Python과 JavaScript/Node에 한정되며 Go/Rust 어댑터는 단위 테스트만 거쳤다.
+
+6. Phase C-2: 16 GB 소비자용 GPU Hard16 (Qwen4-35B-A3B GSQ-RCO-IQ3_XXS, 커밋 df02dff)
+원본 데이터: outputs/qwen4_35b_iq3xxs_hard16_eval.json. A_base 단독(strict) 6/16 -> A_base + Auto-Salvage 10/16 -> FLoTriS-APEX 10/16 (역전 0). +4 순증은 모두 Auto-Salvage 기여이며, 3후보 선택 + CEGIS의 추가 순증은 +0이다(Experimental).
+- 정정 (v0.2.0-beta.1): exact_poly_gcd에서는 세 후보가 유효 스펙 테스트 20/20으로 동점이었다. tied[:2] 버그 때문에 차분 타이브레이크가 A_base와 C_diverse만 채점했고(각 +6), 히든 테스트를 통과한 유일한 후보 B_analytical은 비교에서 빠졌다. 이 버그는 0.2.0-beta.1에서 수정했다. C-2 수치는 수정 전 실행 결과이며 재측정하지 않았다.
+
+상태 표기: 1-4절의 Qwen 3.8 Flash-Next 결과(Hard16 12/16, AIME 2025 29/30, HumanEval+ Think 95.12%, Git PR 5/5)는 Historical이다. 이전 커밋에서 측정했고 원본 로그는 포함되어 있지 않다. 5-6절은 동봉된 JSON 아티팩트로 확인할 수 있다. 단일 앵커 위에 얹는 다중 후보 선택은 Experimental이다(Phase C Run 2와 Phase C-2에서 순증 +0).

@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
+pytest.importorskip("numpy", reason="optional dependency `numpy` not installed (pip install 'flotris[dev]')")
+pytestmark = [pytest.mark.optional_numpy]
+
+
 import json
 import math
 import random

@@ -156,7 +156,7 @@ def test_repo_apex_polyglot_generic_test_cmd_without_pytest(tmp_path: Path):
 
 def test_live_http_apex_repo_verify_endpoint(tmp_path: Path):
     repo = _make_sample_git_repo(tmp_path)
-    state = ProxyState("http://127.0.0.1:9", "", ProxyPolicyConfig())
+    state = ProxyState("http://127.0.0.1:9", "", ProxyPolicyConfig(enable_apex_http=True, apex_auth_token="test-apex-token"))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -184,7 +184,7 @@ def test_live_http_apex_repo_verify_endpoint(tmp_path: Path):
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/fn-proxy/apex-repo-verify",
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Authorization": "Bearer test-apex-token"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=30) as r:

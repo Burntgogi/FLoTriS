@@ -396,9 +396,10 @@ def _make_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     (repo / "src").mkdir(parents=True)
     (repo / "tests").mkdir()
-    (repo / "src" / "sol.py").write_text("def solve(n):\n    return n\n", encoding="utf-8")
+    # newline="\n": LF fixtures on every OS (repo_apex preserves an existing file's CRLF endings).
+    (repo / "src" / "sol.py").write_text("def solve(n):\n    return n\n", encoding="utf-8", newline="\n")
     (repo / "tests" / "test_public.py").write_text(
-        "from sol import solve\ndef test_pub():\n    assert solve(1) == (2, 1)\n", encoding="utf-8"
+        "from sol import solve\ndef test_pub():\n    assert solve(1) == (2, 1)\n", encoding="utf-8", newline="\n"
     )
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     return repo

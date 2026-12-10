@@ -4,6 +4,45 @@ All notable changes to **FLoTriS** are documented here. Every benchmark number b
 
 ---
 
+## [0.2.0-beta.1] — 2026-12-10
+
+Release-hardening beta (`pyproject.toml` version `0.2.0b1`). It resolves the P0 and P1 findings of an independent three-reviewer red-team review. No benchmark was re-run for this release; the published numbers are unchanged, but their labels and one factual error are corrected (see **Documentation**).
+
+### Security
+- **APEX HTTP endpoints disabled by default.** `POST /fn-proxy/apex-verify` and `POST /fn-proxy/apex-repo-verify` execute repository test commands and generated tests. They now return `403` unless `flotris-proxy` starts with `--enable-apex-http` (`ProxyPolicyConfig(enable_apex_http=True)`). Earlier versions accepted unauthenticated requests on these endpoints, which allowed a web page to make a browser on the same machine run commands through the proxy (localhost CSRF to code execution).
+- When enabled, every request must pass all of these checks:
+  - no browser `Origin` header (`403`);
+  - `Authorization: Bearer <token>`, compared with `hmac.compare_digest` (`401`). The token comes from `--apex-auth-token-env` (default `FLOTRIS_APEX_TOKEN`). If it is unset, a `secrets.token_urlsafe(32)` token is generated at startup and printed only to stderr;
+  - `Content-Type: application/json` (`415`).
+- **No shell for test commands.** `run_repo_test_command` never uses `shell=True`. String commands are split with `shlex` (`posix=False` on Windows, with quote stripping). Shell metacharacters (`&&`, `||`, `;`, `|`, `&`, backticks, `$(`, `>`, `<`, newlines, NUL) raise `ValueError`, which the HTTP handler returns as `400`. On Windows the executable is resolved through `PATH`, so `npm test` → `npm.cmd`, and arguments to `.cmd`/`.bat` shims are additionally restricted.
+- **Environment allowlist for test commands.** Repository test commands now inherit only `PATH`, `SYSTEMROOT`, `WINDIR`, `COMSPEC`, `PATHEXT`, `TEMP`, `TMP`, `TMPDIR`, `HOME`, `USERPROFILE`, `LANG`, `LC_ALL`, `PYTHONPATH`, `VIRTUAL_ENV`, `CONDA_PREFIX`, `NODE_PATH`, `APPDATA`, `LOCALAPPDATA` and a few non-secret OS/toolchain locations. Secrets such as `STRATA_API_KEY`, `FLOTRIS_APEX_TOKEN`, `OPENAI_API_KEY`, `AWS_*` and `GH_TOKEN` are no longer passed through.
+
+### Fixed
+- **Fail-closed `--apply` and verified-tree fidelity** (`repo_apex`):
+  - Unified diffs with file deletions, renames, copies, mode changes, binary patches, NUL bytes or non-UTF-8 results are rejected with an explicit `unsupported patch: ...` reason instead of being verified in one form and applied in another. Strict UTF-8 decoding replaces the previous `errors="replace"`.
+  - Existing CRLF line endings are preserved when LF candidate or CEGIS edits are written, and `git apply` runs with `core.autocrlf=false`. Git for Windows enables `autocrlf` system-wide, which previously turned LF files into CRLF in the verified tree. An LF unified diff aimed at a pure-CRLF file (a typical Windows checkout) is applied to an LF-normalized copy and the patched file is converted back to CRLF; if the patch fails, the original bytes are restored.
+  - `apply_edits_to_repo` validates every path before writing, writes exact bytes, and reads each file back. `--apply` refuses to write when `chosen_public_ok` is false or there are no edits.
+  - The temporary patch file is written outside the checkout.
+- **`flotris-apex` exit code**: exits `1` when no candidate passes the public tests (including rejected unsupported patches) or when `--apply` is refused. The JSON summary is still printed and written to `--out`.
+- **3-way differential tie (`tied[:2]` bug)** in `repo_apex`, `apex_engine` and `cross_verify_plugin`: the tie-breaker scored only the first two tied candidates. It now generates differential tests from at most 2 pairs (`tied[0]` vs `tied[1]`, and `tied[0]` vs `tied[2]` for a 3+-way tie), merges and de-duplicates them, and evaluates **every** tied candidate on the same suite. Passing differential tests are registered for the Strict Pareto CEGIS gate. Regression tests cover the case where only the third tied candidate passes.
+- **Upstream outages**: `/v1/*`, `/health` and streaming requests return JSON `502` (unreachable) or `504` (timeout) instead of dropping the client connection (curl exit 52).
+- **Repository pytest plugins**: `run_repo_test_command` no longer forces `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, so repositories whose `addopts` rely on plugins no longer fail with exit 4. The isolated generated-test worker still disables plugin autoload.
+
+### Changed
+- **Unknown model ids default to `openai_generic`** (previously looped `qwen38_looped`). Loop behaviour is inferred only for ids that explicitly match Qwen 3.8 / Flash-Next / Looped (`qwen3.8`, `qwen-3.8`, `qwen38`, `flash-next`, `looped`), or when `--backend-family qwen38_looped` is passed. **Upgrade note:** a looped server exposed under an alias such as `qwen-agent` needs `--backend-family qwen38_looped` to keep `loop_passes`.
+- **Packaging**: version `0.2.0b1`; model-agnostic description; core dependencies `pytest>=8.0` and `jsonschema>=4.20` (used by the proxy at runtime); extras `dev` (`hypothesis`, `numpy`), `bench` (`datasets`, `numpy`, `sympy`) and `train` (`torch`, `numpy`). Test modules that need `torch` / `numpy` / `hypothesis` are skipped with a reason when those packages are missing, so a clean `pip install -e . && python -m pytest -q` has `0` errors and `0` failures. `eval_harness` imports `numpy` lazily, so `apex_engine` and the proxy import without it.
+- **CI**: `.github/workflows/ci.yml` runs a clean install and the core suite on `ubuntu-latest` and `windows-latest` (Python 3.11, Node 22), plus the security negative tests, the offline multi-language benchmark, and a dev-extras job.
+
+### Documentation
+- `RUNBOOK.md` is replaced with a public deployment, security and rollback runbook that only references real CLIs and flags. Five internal design and brainstorming documents were removed from the repository root.
+- **`exact_poly_gcd` correction (Phase C-2 `Hard16`)**: all 3 candidates tied at `20/20` on the valid generated spec tests. Because of the `tied[:2]` bug, `A_base` and `C_diverse` each received `+6` from differential tests, while `B_analytical`, the only candidate that passed the hidden tests, was excluded from differential evaluation. The earlier text said `A_base` and `C_diverse` "tied higher on generated spec tests", which was wrong. The run was not repeated with the fix, so `10/16` stands.
+- Badges and the value proposition now list only what the bundled raw artifacts show (verification and repair harness `Run 1 10/10`, Auto-Salvage `6/16 → 10/16`, the anti-hardcoding gate, `BackendCapabilities` with `0` protocol errors, `0` source repository mutations). Multi-candidate APEX selection is labelled **experimental** (`+0` net over `A_base + Auto-Salvage` on the bundled runs). Earlier `Qwen 3.8` local results (`Hard16 12/16`, `AIME 2025 29/30`, `HumanEval+ Think 95.1%`) are labelled historical, because their raw per-item logs are not bundled.
+
+### Tests
+- New `tests/test_beta_hardening.py` covers every item above (including third-party re-audit findings: allowlisted env for all child processes including `node --version`/`git apply`/`taskkill`, `safe_relative_targets` path-traversal & file/dir collision guards, `base_hashes` pre-verification snapshot & atomic `--apply`, upstream bad-JSON `502` vs local I/O `500` vs client `400`, pre-body `Content-Length` close, and Python 3.11 compatibility). Full dev suite: `533 passed`, `0` skipped (Python 3.13, Windows). A clean Python 3.11 install (`pip install -e .`, without `[dev]`/`[train]`) runs `439 passed, 9 skipped, 0 failed, 0 errors`. Existing tests were updated for the new unknown-model default, the opt-in APEX HTTP endpoints, and LF fixtures written identically on every OS.
+
+---
+
 ## [0.2.0] — 2026-12-10
 
 `v0.2.0` turns `FLoTriS-APEX` from a Qwen 3.8 / Python-only verifier into a model-agnostic, multi-language verifier. It also adds a static gate against test-literal reward hacking and an offline special-judge re-grader for the published `LiveCodeBench` run.
@@ -53,7 +92,7 @@ All notable changes to **FLoTriS** are documented here. Every benchmark number b
   Run 1: all 4 repos where every candidate failed were rescued by Unanimous-Failure Pareto CEGIS (`+3`, `+7`, `+11`, `+3`), and one repair that failed public tests was rejected (`rejected_public_failed`). Run 2: `+0` net gain, because the 8-bit model already solves all 10 compact repos alone. It shows zero regressions (`0` reversals over 8 differential tie-breaks) and protocol compatibility on a non-looped backend.
 - **Phase C-2 · 16 GB consumer GPU `Hard16` multi-file eval** ([`outputs/qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json); `Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, `Strata 0.1.77 · DFlash2 · no --loop-adapter`, `RTX 3070 Ti 8 GB + RTX 3070 8 GB`, commit `df02dff`):
   - Strict `A_base` baseline (no Auto-Salvage) `6/16 (37.5%)` (`hard10 4/10`, `unseen6 2/6`) → **`FLoTriS-APEX 10/16 (62.5%)`** (`hard10 8/10 [80.0%]`, `unseen6 2/6 [33.3%]`, **`+25.0 pp` / `1.67×` overall**, **`2.0×` on `hard10`**, `0` reversals, `10/11 [90.9%]` oracle capture, mean `260.9s`).
-  - Honest attribution: all `+4` net gains over the strict baseline came from Auto-Salvage recovering valid public-passing workspaces on turn-cap runs (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`); multi-candidate selection + CEGIS added `+0` on top of `A_base + Auto-Salvage` (`1` oracle miss on `exact_poly_gcd`). Notably solved `sliding_quantile_heap` (`0/3` on 125B `Qwen 3.8 IQ3_S`).
+  - Honest attribution: all `+4` net gains over the strict baseline came from Auto-Salvage recovering valid public-passing workspaces on turn-cap runs (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`); multi-candidate selection + CEGIS added `+0` on top of `A_base + Auto-Salvage` (`1` oracle miss on `exact_poly_gcd`); the miss was caused by the `tied[:2]` differential bug fixed in `0.2.0-beta.1`). Notably solved `sliding_quantile_heap` (`0/3` on 125B `Qwen 3.8 IQ3_S`).
 
 ### Known limitations
 - Live multi-language execution is verified on **Python and JavaScript/Node only**. The Go/Rust adapters are unit-tested but have not been verified in a live run. TypeScript sources are scanned by the anti-hardcoding gate, but no live TypeScript repository has been run yet.
@@ -85,5 +124,6 @@ First public pre-beta of the FLoTriS tri-stage proxy and the `FLoTriS-APEX` veri
 
 ---
 
+[0.2.0-beta.1]: https://github.com/Burntgogi/FLoTriS/compare/v0.1.0-beta.1...v0.2.0-beta.1
 [0.2.0]: https://github.com/Burntgogi/FLoTriS/compare/v0.1.0-beta.1...v0.2.0
 [0.1.0-beta.1]: https://github.com/Burntgogi/FLoTriS/releases/tag/v0.1.0-beta.1

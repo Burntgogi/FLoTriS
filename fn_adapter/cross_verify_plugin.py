@@ -246,6 +246,7 @@ def select_best_candidate_codet(
     """
     if not candidates:
         raise ValueError("candidates must be non-empty")
+    reject_duplicate_candidate_names(candidates)
     eligible = [(i, c) for i, c in enumerate(candidates) if c.public_ok and c.edits]
     if not eligible:
         return MultiCrossVerifyDecision(candidates[0].name, 0, "no_public_ok_candidate", 0, 0, {})
@@ -381,7 +382,11 @@ def _post_chat_completion(
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+        raw_resp = resp.read()
+    try:
+        data = json.loads(raw_resp.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise urllib.error.URLError(f"invalid JSON from upstream: {exc}") from exc
     if usage_sink is not None:
         accumulate_chat_usage(usage_sink, data.get("usage") if isinstance(data, Mapping) else None)
     return _chat_completion_text(data, usage_sink=usage_sink)
@@ -497,6 +502,44 @@ class TestOutcome:
     test_source: str
 
 
+def safe_relative_targets(source_files: Mapping[str, str]) -> list[tuple[tuple[str, ...], str]]:
+    """Validate every `source_files` path with `repo_apex.validate_rel_path` (raises `ValueError`).
+
+    Returns `[(path_parts, content)]`; nothing is written, so a single bad path rejects the whole map
+    before any directory or file is created.
+    """
+    from .repo_apex import validate_rel_path  # lazy: repo_apex imports this module
+
+    if not isinstance(source_files, Mapping):
+        raise ValueError("source files must be a mapping of relative path -> text")
+    plan: list[tuple[tuple[str, ...], str]] = []
+    seen_files: set[tuple[str, ...]] = set()
+    seen_dirs: set[tuple[str, ...]] = set()
+    for rel, content in source_files.items():
+        if not isinstance(rel, str) or not isinstance(content, str):
+            raise ValueError("source file paths and contents must be strings")
+        parts = tuple(validate_rel_path(rel).parts)
+        norm = tuple(p.lower() for p in parts) if os.name == "nt" else parts
+        if norm in seen_dirs:
+            raise ValueError(f"conflicting file and directory path: {'/'.join(parts)!r}")
+        for k in range(1, len(norm)):
+            prefix = norm[:k]
+            if prefix in seen_files:
+                raise ValueError(f"conflicting file and directory path: {'/'.join(parts[:k])!r}")
+            seen_dirs.add(prefix)
+        seen_files.add(norm)
+        plan.append((parts, content))
+    return plan
+
+
+def reject_duplicate_candidate_names(candidates: Sequence[Any]) -> None:
+    """Raise `ValueError` when two candidates share a name (scores / results are keyed by name)."""
+    names = [getattr(c, "name", None) for c in candidates]
+    dupes = sorted({str(n) for n in names if names.count(n) > 1})
+    if dupes:
+        raise ValueError(f"duplicate candidate names: {dupes}")
+
+
 def run_single_generated_test_detailed(
     source_files: Mapping[str, str],
     test_name: str,
@@ -505,10 +548,14 @@ def run_single_generated_test_detailed(
     timeout_s: float = 4.0,
 ) -> TestOutcome:
     """Execute one isolated pytest test function in a persistent worker and capture concise traceback on failure."""
+    # Validate EVERY path before creating anything (no traversal / absolute / `.git` / Windows ADS).
+    plan = safe_relative_targets(source_files)
     with tempfile.TemporaryDirectory(prefix="xverify_") as td:
-        root = Path(td)
-        for rel, content in source_files.items():
-            p = root / rel
+        root = Path(td).resolve()
+        for parts, content in plan:
+            p = (root / Path(*parts)).resolve()
+            if not p.is_relative_to(root):
+                raise ValueError(f"path escape detected: {'/'.join(parts)!r}")
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content, encoding="utf-8")
         tfile = root / "tests" / "test_generated_spec.py"
@@ -977,70 +1024,81 @@ def select_best_candidate_apex(
         return base_dec, meta
 
     by_name = {c.name: (i, c) for i, c in enumerate(candidates)}
-    i1, c1 = by_name[tied_names[0]]
-    i2, c2 = by_name[tied_names[1]]
-    if c1.edits == c2.edits:
+    # De-duplicate identical tied patches (keep earliest), preserving candidate order.
+    tied: list[tuple[int, CandidatePatch]] = []
+    seen_edits: list[Mapping[str, str]] = []
+    for nm in tied_names:
+        i_t, c_t = by_name[nm]
+        if any(c_t.edits == e for e in seen_edits):
+            continue
+        seen_edits.append(c_t.edits)
+        tied.append((i_t, c_t))
+    if len(tied) < 2:
         return base_dec, meta
 
+    # Differential tests from at most 2 pairs (tied[0] vs tied[1], and tied[0] vs tied[2] for a 3+-way
+    # tie) bound LLM cost; the merged, de-duplicated suite is then run on EVERY tied candidate.
+    pairs = [(tied[0], tied[1])] + ([(tied[0], tied[2])] if len(tied) >= 3 else [])
     meta["differential_triggered"] = True
-    diff_src = differential_test_generator(c1.edits, c2.edits)
-    diff_tests = split_pytest_functions(diff_src)
+    meta["differential_pairs"] = [[a[1].name, b[1].name] for a, b in pairs]
+    diff_tests: list[tuple[str, str]] = []
+    seen_src: set[str] = set()
+    for (_, ca), (_, cb) in pairs:
+        for nm, tsrc in split_pytest_functions(differential_test_generator(ca.edits, cb.edits)):
+            if tsrc.strip() in seen_src:
+                continue
+            seen_src.add(tsrc.strip())
+            diff_tests.append((nm, tsrc))
     if not diff_tests:
         return base_dec, meta
 
     src_base = _source(task.files)
-    fm1 = {**src_base, **c1.edits}
-    fm2 = {**src_base, **c2.edits}
+    fmaps = {c.name: {**src_base, **c.edits} for _, c in tied}
     d_valid = 0
-    d_scores = {c1.name: 0, c2.name: 0}
+    d_scores = {c.name: 0 for _, c in tied}
     for _, tsrc in diff_tests:
-        ok1 = bool(test_runner(fm1, tsrc))
-        ok2 = bool(test_runner(fm2, tsrc))
-        if not ok1 and not ok2:
+        oks = {c.name: bool(test_runner(fmaps[c.name], tsrc)) for _, c in tied}
+        if not any(oks.values()):
             continue
         d_valid += 1
-        if ok1:
-            d_scores[c1.name] += 1
-        if ok2:
-            d_scores[c2.name] += 1
+        for nm, ok in oks.items():
+            d_scores[nm] += int(ok)
 
     meta["differential_valid"] = d_valid
     meta["differential_scores"] = dict(d_scores)
     combined = dict(base_dec.scores_by_name)
-    combined[c1.name] = combined.get(c1.name, 0) + d_scores[c1.name]
-    combined[c2.name] = combined.get(c2.name, 0) + d_scores[c2.name]
+    for nm, sc in d_scores.items():
+        combined[nm] = combined.get(nm, 0) + sc
 
-    if d_scores[c2.name] > d_scores[c1.name]:
+    best = max(d_scores.values())
+    winners = [(i, c) for i, c in tied if d_scores[c.name] == best]
+    total_generated = base_dec.total_generated + len(diff_tests)
+    valid_tests = base_dec.valid_tests + d_valid
+    if len(winners) == 1:
+        i_w, c_w = winners[0]
         return (
             MultiCrossVerifyDecision(
-                chosen_name=c2.name,
-                chosen_index=i2,
-                reason=f"{c2.name}_won_differential_tiebreak",
-                total_generated=base_dec.total_generated + len(diff_tests),
-                valid_tests=base_dec.valid_tests + d_valid,
+                chosen_name=c_w.name,
+                chosen_index=i_w,
+                reason=f"{c_w.name}_won_differential_tiebreak",
+                total_generated=total_generated,
+                valid_tests=valid_tests,
                 scores_by_name=combined,
             ),
             meta,
         )
-    if d_scores[c1.name] > d_scores[c2.name]:
-        return (
-            MultiCrossVerifyDecision(
-                chosen_name=c1.name,
-                chosen_index=i1,
-                reason=f"{c1.name}_won_differential_tiebreak",
-                total_generated=base_dec.total_generated + len(diff_tests),
-                valid_tests=base_dec.valid_tests + d_valid,
-                scores_by_name=combined,
-            ),
-            meta,
-        )
+    # Still tied: keep the CodeT anchor if it is among the best, else the earliest best candidate.
+    if any(c.name == base_dec.chosen_name for _, c in winners):
+        i_w, name_w = base_dec.chosen_index, base_dec.chosen_name
+    else:
+        i_w, name_w = winners[0][0], winners[0][1].name
     return (
         MultiCrossVerifyDecision(
-            chosen_name=base_dec.chosen_name,
-            chosen_index=base_dec.chosen_index,
+            chosen_name=name_w,
+            chosen_index=i_w,
             reason=f"{base_dec.reason}_after_diff_tie",
-            total_generated=base_dec.total_generated + len(diff_tests),
-            valid_tests=base_dec.valid_tests + d_valid,
+            total_generated=total_generated,
+            valid_tests=valid_tests,
             scores_by_name=combined,
         ),
         meta,

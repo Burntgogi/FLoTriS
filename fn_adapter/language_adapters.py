@@ -99,7 +99,12 @@ def materialize_isolated_checkout(repo_dir: Path, work: Path, edits: Mapping[str
 def _kill_process_tree(proc: subprocess.Popen) -> None:
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=15)
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                env=toolchain_test_env(Path.cwd()),
+                capture_output=True,
+                timeout=15,
+            )
         else:
             os.killpg(proc.pid, signal.SIGKILL)
     except (OSError, subprocess.SubprocessError):
@@ -108,6 +113,16 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
         proc.kill()
     except OSError:
         pass
+
+
+def toolchain_test_env(work: Path, extra_env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Allowlisted environment for generated-test runners (`node --test`, `go test`, `cargo test`).
+
+    Built from `repo_apex.build_test_env` (strict allowlist), so secrets present in the parent process
+    (`STRATA_API_KEY`, `FLOTRIS_APEX_TOKEN`, `OPENAI_API_KEY`, `AWS_*`, ...) are NEVER inherited by the
+    untrusted repository / generated test code.
+    """
+    return _ra().build_test_env(Path(work), extra_env)
 
 
 def run_process_tree(
@@ -122,7 +137,12 @@ def run_process_tree(
     `node --test`, `go test` and `cargo test` spawn child processes; a plain `subprocess.run` timeout
     kills only the parent and can hang on pipes still held by grandchildren. Returns
     `(returncode, combined_output, timed_out)`; a missing binary returns `(127, "OSError: ...", False)`.
+
+    Security: when `env` is None the child gets `toolchain_test_env(cwd)` (allowlist), NEVER the
+    parent's full `os.environ`.
     """
+    if env is None:
+        env = toolchain_test_env(Path(cwd))
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -132,7 +152,7 @@ def run_process_tree(
         proc = subprocess.Popen(
             list(cmd),
             cwd=str(cwd),
-            env=dict(env) if env is not None else None,
+            env=dict(env),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -871,7 +891,13 @@ def extract_js_code_block(llm_output: str) -> str:
 @functools.lru_cache(maxsize=8)
 def _node_version(node_path: str) -> tuple[int, int, int] | None:
     try:
-        proc = subprocess.run([node_path, "--version"], capture_output=True, text=True, timeout=20)
+        proc = subprocess.run(
+            [node_path, "--version"],
+            env=toolchain_test_env(Path.cwd()),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", (proc.stdout or "").strip())
@@ -1120,7 +1146,7 @@ class JavaScriptNodeTestAdapter(LanguageAdapter):
             tfile = work / rel
             tfile.parent.mkdir(parents=True, exist_ok=True)
             tfile.write_text(test_source, encoding="utf-8", newline="\n")
-            env = dict(os.environ)
+            env = toolchain_test_env(work)
             env.pop("NODE_OPTIONS", None)
             env["NODE_NO_WARNINGS"] = "1"
             env["NO_COLOR"] = "1"
@@ -1514,6 +1540,7 @@ class GoTestAdapter(LanguageAdapter):
             rel = "./" + target.relative_to(work).as_posix() if target != work else "."
             rc, out, timed_out = run_process_tree(
                 [go, "test", "-count=1", "-run", f"^{fm.group(1)}$", rel], cwd=work, timeout_s=timeout_s,
+                env=toolchain_test_env(work),
             )
         if timed_out:
             return TestOutcome(test_name, False, f"TimeoutExpired ({timeout_s}s)", test_source)
@@ -1678,7 +1705,7 @@ class RustCargoAdapter(LanguageAdapter):
             (tdir / "apex_generated_spec.rs").write_text(test_source, encoding="utf-8", newline="\n")
             rc, out, timed_out = run_process_tree(
                 [cargo, "test", "--quiet", "--test", "apex_generated_spec", "--", "--exact", qual],
-                cwd=work, timeout_s=timeout_s,
+                cwd=work, timeout_s=timeout_s, env=toolchain_test_env(work),
             )
         if timed_out:
             return TestOutcome(test_name, False, f"TimeoutExpired ({timeout_s}s)", test_source)

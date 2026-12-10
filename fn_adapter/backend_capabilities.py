@@ -8,8 +8,11 @@ makes "diverse" candidates collapse into duplicates.
 This module centralises:
   * `BackendCapabilities`: what a backend family supports plus its APEX candidate profiles.
   * `infer_backend_capabilities(model, explicit=...)`: family inference from a model id, with
-    explicit overrides. Unknown model ids keep the legacy Qwen 3.8 Looped behaviour so existing
-    deployments (served-model aliases such as `qwen-agent`) are byte-for-byte unchanged.
+    explicit overrides. Unknown model ids default to the SAFE `openai_generic` family, so private
+    `loop_passes` / `super_scale` / `loop_cd_omega` fields are never sent to arbitrary third-party
+    servers (vLLM, Ollama, OpenAI, ...). The looped Qwen 3.8 family is inferred only from an explicit
+    Qwen 3.8 / Flash-Next / Looped model name, or forced with `--backend-family qwen38_looped`
+    (required for served-model aliases such as `qwen-agent`).
   * `sanitize_chat_payload(body, caps, headers=...)`: strips every unsupported field/header.
 """
 
@@ -132,8 +135,11 @@ _FAMILY_DEFAULTS: dict[str, BackendCapabilities] = {
 
 # Ordered (pattern, family) rules applied to the lower-cased model id. First match wins.
 _FAMILY_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
-    # `qwen3.8` / `qwen3_8` / `qwen38` (but NOT dense `qwen3-8b` / `qwen3_8b`, which are Qwen3 8B).
-    (re.compile(r"qwen[\s_\-]*3[._]8(?!\d)(?![\s_\-]*b\b)|qwen38(?!\d)|looped[\s_.\-]*qwen|flotris"), QWEN38_LOOPED),
+    # `qwen3.8` / `qwen-3.8` / `qwen3_8` / `qwen38` (but NOT dense `qwen3-8b` / `qwen3_8b`, which are
+    # Qwen3 8B), `flash-next`, and any model id that explicitly says `looped`.
+    (re.compile(
+        r"qwen[\s_\-]*3[._]8(?!\d)(?![\s_\-]*b\b)|qwen38(?!\d)|flash[\s_.\-]*next|(?<!non)(?<!non[-_ ])(?<!un)looped|flotris"
+    ), QWEN38_LOOPED),
     (re.compile(r"qwen[\s_.\-]*4"), QWEN4_MOE),
     (re.compile(r"qwen[\s_.\-]*3|qwq"), QWEN3_HYBRID),
     (re.compile(
@@ -151,12 +157,17 @@ _BOOL_FIELDS = (
 
 
 def classify_model_family(model: str | None) -> tuple[str, str]:
-    """Return `(family, source)` where source is `rule` or `legacy_default` (unknown id)."""
+    """Return `(family, source)` where source is `rule` or `unknown_default` (unknown id).
+
+    Unknown ids fall back to `openai_generic`: a third-party OpenAI-compatible server must never
+    receive the private looped-backend fields. Use `--backend-family qwen38_looped` (or an explicit
+    `model_family` override) for a looped server behind an arbitrary alias.
+    """
     m = (model or "").strip().lower()
     for pat, fam in _FAMILY_RULES:
         if m and pat.search(m):
             return fam, "rule"
-    return QWEN38_LOOPED, "legacy_default"
+    return OPENAI_GENERIC, "unknown_default"
 
 
 def capabilities_for_family(family: str) -> BackendCapabilities:

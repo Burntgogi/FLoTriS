@@ -29,13 +29,17 @@ pipeline from benchmark fixtures (`RealisticTask`) to ANY real Git repository an
 from __future__ import annotations
 
 import argparse
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+import re
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Any, Callable, Mapping, Sequence
@@ -112,6 +116,10 @@ class RepoApexResult:
     language: str = "python"
     token_usage: dict[str, int] = field(default_factory=lambda: new_token_usage())
     adapter_status: str = "ok"
+    # sha256 (hex) of every touched repo file as it was when verification materialized it (None when
+    # the file did not exist). `apply_edits_to_repo(..., expected_base_hashes=...)` refuses to write
+    # when any target changed since (concurrent user edit / TOCTOU).
+    base_hashes: dict[str, str | None] = field(default_factory=dict)
 
 
 TOKEN_USAGE_KEYS: tuple[str, ...] = ("prompt_tokens", "completion_tokens", "total_tokens", "llm_calls")
@@ -121,8 +129,17 @@ def new_token_usage() -> dict[str, int]:
     return {k: 0 for k in TOKEN_USAGE_KEYS}
 
 
+_GIT_SHORTNAME_RE = re.compile(r"^git~\d+$", flags=re.IGNORECASE)
+
+
 def validate_rel_path(rel_path: str) -> PurePosixPath:
-    """Reject absolute paths, parent traversal, `.git` internals, NUL bytes, and empty/dot paths."""
+    """Reject absolute paths, parent traversal, `.git` internals, NUL bytes, and empty/dot paths.
+
+    Windows aliasing is rejected too, so a path cannot reach `.git` (or a different file) through
+    NTFS name normalization: any `:` in a segment (alternate data streams such as `m.py:stream` or
+    `.git::$INDEX_ALLOCATION`), segments ending in a dot or space (`.git.`, `.git `, `m.py.`), and
+    8.3 short names of `.git` (`GIT~1`).
+    """
     if not isinstance(rel_path, str) or not rel_path.strip() or "\x00" in rel_path:
         raise ValueError("empty or invalid relative path")
     norm = rel_path.replace("\\", "/")
@@ -131,8 +148,13 @@ def validate_rel_path(rel_path: str) -> PurePosixPath:
         raise ValueError(f"absolute path not allowed: {rel_path!r}")
     if not p.parts or any(part in ("..", "") for part in p.parts):
         raise ValueError(f"path traversal not allowed: {rel_path!r}")
-    if any(part.lower() == ".git" for part in p.parts):
-        raise ValueError(f".git modification not allowed: {rel_path!r}")
+    for part in p.parts:
+        if ":" in part:
+            raise ValueError(f"':' (Windows alternate data stream / drive) not allowed in path: {rel_path!r}")
+        if part != part.rstrip(" ."):
+            raise ValueError(f"path segment with trailing dot or space not allowed: {rel_path!r}")
+        if part.lower() == ".git" or _GIT_SHORTNAME_RE.match(part):
+            raise ValueError(f".git modification not allowed: {rel_path!r}")
     return p
 
 
@@ -144,44 +166,237 @@ def _copy_repo_to_temp(repo_dir: Path, dst_dir: Path) -> None:
     shutil.copytree(repo_dir, dst_dir, ignore=_ignore, dirs_exist_ok=True, symlinks=False)
 
 
+# Unified-diff header lines that describe operations an edits map (`{path: full text}`) cannot
+# represent faithfully. `--apply` writes edits maps, so these are rejected fail-closed instead of being
+# verified in one form and applied in another (e.g. a deletion that `--apply` would silently skip).
+_UNSUPPORTED_DIFF_HEADERS: tuple[tuple[str, str], ...] = (
+    ("deleted file mode", "file deletion"),
+    ("rename from", "file rename"),
+    ("rename to", "file rename"),
+    ("copy from", "file copy"),
+    ("copy to", "file copy"),
+    ("old mode", "file mode change"),
+    ("new mode", "file mode change"),
+    ("similarity index", "file rename/copy"),
+    ("dissimilarity index", "file rewrite/rename"),
+    ("binary files", "binary file"),
+    ("git binary patch", "binary file"),
+)
+
+
+_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+# The only file mode an edits map can reproduce on `--apply`: a regular, non-executable file.
+_REGULAR_FILE_MODE = "100644"
+
+
+def unsupported_diff_reason(diff_text: str) -> str | None:
+    """Return why `diff_text` cannot be applied faithfully as a text edits map, or None if supported.
+
+    Rejected: deletions, renames, copies, mode changes, non-regular new files (`new file mode` other
+    than `100644`, e.g. executable `100755` or symlink `120000`), binary patches and NUL bytes. New
+    regular text files and in-place UTF-8 text modifications are supported.
+
+    Headers are inspected ONLY outside hunk bodies: hunk line counts from each `@@ -a,b +c,d @@`
+    header are tracked, so file CONTENT such as a context line ` old mode description` or
+    `+Binary files are skipped.` is never mistaken for a git extended header.
+    """
+    if "\x00" in diff_text:
+        return "unsupported patch: NUL byte (binary content)"
+    old_rem = new_rem = 0
+    for raw_line in diff_text.split("\n"):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+        if old_rem > 0 or new_rem > 0:
+            if line.startswith("\\"):  # "\ No newline at end of file"
+                continue
+            tag = line[:1]
+            if tag in (" ", ""):
+                old_rem -= 1
+                new_rem -= 1
+                continue
+            if tag == "-":
+                old_rem -= 1
+                continue
+            if tag == "+":
+                new_rem -= 1
+                continue
+            old_rem = new_rem = 0  # malformed / truncated hunk: fall through to header inspection
+        m = _HUNK_HEADER_RE.match(line)
+        if m:
+            old_rem = int(m.group(1)) if m.group(1) is not None else 1
+            new_rem = int(m.group(2)) if m.group(2) is not None else 1
+            continue
+        if line.startswith("\\"):
+            continue
+        low = line.lower()
+        if low.startswith("new file mode"):
+            mode = line[len("new file mode"):].strip()
+            if mode != _REGULAR_FILE_MODE:
+                return f"unsupported patch: non-regular new file mode {mode!r} (only {_REGULAR_FILE_MODE} is supported)"
+            continue
+        for prefix, what in _UNSUPPORTED_DIFF_HEADERS:
+            if low.startswith(prefix):
+                return f"unsupported patch: {what} ({line.strip()[:120]!r})"
+        if line.startswith("+++ ") and line[4:].strip().split("\t", 1)[0] == "/dev/null":
+            return "unsupported patch: file deletion ('+++ /dev/null')"
+    return None
+
+
+def _decode_text_strict(rel: str, raw: bytes) -> str:
+    """Decode a touched file as strict UTF-8 text; binary / non-UTF-8 content raises ValueError."""
+    if b"\x00" in raw:
+        raise ValueError(f"unsupported patch: binary content (NUL byte) in {rel!r}")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"unsupported patch: non-UTF-8 content in {rel!r} ({exc.reason})") from None
+
+
+def _detect_eol(raw: bytes) -> str | None:
+    """CRLF when the existing file mostly uses CRLF line endings, LF when it mostly uses LF, else None."""
+    crlf = raw.count(b"\r\n")
+    lf = raw.count(b"\n") - crlf
+    if crlf == 0 and lf == 0:
+        return None
+    return "\r\n" if crlf > lf else "\n"
+
+
+def preserve_line_endings(original: bytes | None, content: str) -> str:
+    """Return `content` with the ORIGINAL file's line-ending convention.
+
+    A candidate / CEGIS edit is usually LF text. Writing it over a CRLF file would silently convert
+    the whole file to LF, so pure-LF content targeting a CRLF file is converted to CRLF. Content that
+    already contains CR characters, new files, and LF files are returned unchanged (exact bytes).
+    """
+    if original is None or "\r" in content:
+        return content
+    if _detect_eol(original) == "\r\n":
+        return content.replace("\n", "\r\n")
+    return content
+
+
+def _write_text_exact(target: Path, content: str) -> None:
+    """Write `content` as exact UTF-8 bytes (no newline translation on any platform)."""
+    target.write_bytes(content.encode("utf-8"))
+
+
+def _diff_target_paths(diff_text: str) -> set[str]:
+    """Repo-relative paths named by `--- a/X` / `+++ b/X` headers (unquoted paths only)."""
+    paths: set[str] = set()
+    for line in diff_text.splitlines():
+        if not (line.startswith("--- ") or line.startswith("+++ ")):
+            continue
+        name = line[4:].split("\t", 1)[0].strip()
+        if not name or name == "/dev/null" or name.startswith('"'):
+            continue
+        if name.startswith(("a/", "b/")):
+            name = name[2:]
+        paths.add(name)
+    return paths
+
+
+def _is_pure_crlf(raw: bytes) -> bool:
+    """True when every line break is CRLF and there are no bare CR characters."""
+    crlf = raw.count(b"\r\n")
+    return crlf > 0 and raw.count(b"\n") == crlf and raw.count(b"\r") == crlf
+
+
 def _apply_unified_diff_in_dir(work_dir: Path, diff_text: str) -> tuple[bool, str, dict[str, str]]:
-    """Apply a unified diff inside an isolated temp checkout using `git apply`, returning touched files."""
+    """Apply a unified diff inside an isolated temp checkout using `git apply`, returning touched files.
+
+    Fail-closed (`ok=False` + reason) on deletions, renames/copies, mode changes, binary patches,
+    NUL bytes and non-UTF-8 results: `--apply` can only write UTF-8 text files, so anything else would
+    make the applied tree differ from the verified tree.
+
+    Line endings: `git apply` runs with `core.autocrlf=false` so the result does not depend on the
+    host's Git config. An LF patch (the usual LLM / `git diff` output) aimed at a pure-CRLF file (a
+    typical Windows checkout) is handled by normalizing that file to LF for the apply and converting
+    the patched result back to CRLF, so the file keeps its original convention.
+    """
     if not diff_text.strip():
         return True, "", {}
+    reason = unsupported_diff_reason(diff_text)
+    if reason:
+        return False, reason, {}
     before: dict[str, bytes] = {}
     for p in work_dir.rglob("*"):
         if p.is_file():
             before[p.relative_to(work_dir).as_posix()] = p.read_bytes()
-    patch_file = work_dir / ".apex_candidate.patch"
-    patch_file.write_text(diff_text, encoding="utf-8", newline="\n")
+    crlf_targets: dict[str, bytes] = {}
+    if "\r\n" not in diff_text:
+        for rel in _diff_target_paths(diff_text):
+            raw = before.get(rel)
+            if raw is not None and _is_pure_crlf(raw):
+                crlf_targets[rel] = raw
+                (work_dir / rel).write_bytes(raw.replace(b"\r\n", b"\n"))
+    # Keep the patch file OUTSIDE the checkout so it can never collide with / leak into the tree.
+    fd, patch_name = tempfile.mkstemp(prefix="apex_candidate_", suffix=".patch")
+    patch_file = Path(patch_name)
     try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(diff_text.encode("utf-8"))
+        # `core.autocrlf=false`: Git for Windows ships `autocrlf=true` in its system config, which would
+        # make `git apply` write CRLF into LF files and `--apply` would then silently convert them.
         proc = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", str(patch_file)],
+            ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "core.safecrlf=false",
+             "apply", "--whitespace=nowarn", str(patch_file)],
             cwd=work_dir,
+            env=build_test_env(work_dir),
             capture_output=True,
             text=True,
             timeout=30.0,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
+        _restore_files(work_dir, crlf_targets)
         return False, str(exc), {}
     finally:
         patch_file.unlink(missing_ok=True)
     if proc.returncode != 0:
+        _restore_files(work_dir, crlf_targets)
         return False, ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip(), {}
 
-    touched: dict[str, str] = {}
+    for rel, original in crlf_targets.items():
+        target = work_dir / rel
+        if not target.is_file():
+            continue  # deleted by the patch: reported as a deletion below
+        patched = target.read_bytes()
+        if patched == original.replace(b"\r\n", b"\n"):
+            target.write_bytes(original)  # untouched by the patch: restore exact bytes
+        elif b"\r" not in patched:
+            target.write_bytes(patched.replace(b"\n", b"\r\n"))
+
+    after: dict[str, bytes] = {}
     for p in work_dir.rglob("*"):
         if p.is_file():
-            rel = p.relative_to(work_dir).as_posix()
-            raw = p.read_bytes()
-            if before.get(rel) != raw:
+            after[p.relative_to(work_dir).as_posix()] = p.read_bytes()
+    deleted = sorted(set(before) - set(after))
+    if deleted:
+        return False, f"unsupported patch: file deletion ({', '.join(deleted[:5])})", {}
+
+    touched: dict[str, str] = {}
+    for rel, raw in after.items():
+        if before.get(rel) != raw:
+            try:
                 validate_rel_path(rel)
-                touched[rel] = raw.decode("utf-8", errors="replace")
+                touched[rel] = _decode_text_strict(rel, raw)
+            except ValueError as exc:
+                return False, str(exc), {}
     return True, "", touched
 
 
+def _restore_files(work_dir: Path, originals: dict[str, bytes]) -> None:
+    for rel, raw in originals.items():
+        try:
+            (work_dir / rel).write_bytes(raw)
+        except OSError:
+            pass
+
+
 def _materialize_candidate(repo_dir: Path, dst_dir: Path, cand: RepoCandidate) -> tuple[bool, str, dict[str, str]]:
-    """Create an isolated checkout with `cand` applied and return `(ok, error, effective_edits)`."""
+    """Create an isolated checkout with `cand` applied and return `(ok, error, effective_edits)`.
+
+    `effective_edits` hold the EXACT text written into the verified checkout (line endings of
+    existing CRLF files preserved), so `apply_edits_to_repo` reproduces the verified tree byte-for-byte.
+    """
     _copy_repo_to_temp(repo_dir, dst_dir)
     effective: dict[str, str] = {}
     if cand.unified_diff.strip():
@@ -190,15 +405,171 @@ def _materialize_candidate(repo_dir: Path, dst_dir: Path, cand: RepoCandidate) -
             return False, f"git apply failed: {err}", {}
         effective.update(touched)
     dst_resolved = dst_dir.resolve()
+    repo_resolved = Path(repo_dir).resolve()
     for rel, content in cand.edits.items():
         p_rel = validate_rel_path(rel)
         target = (dst_resolved / Path(*p_rel.parts)).resolve()
         if not target.is_relative_to(dst_resolved):
             raise ValueError(f"path escape detected: {rel!r}")
+        if "\x00" in content:
+            return False, f"unsupported edit: NUL byte (binary content) in {rel!r}", {}
+        original = target.read_bytes() if target.is_file() else None
+        if original is not None and not _is_utf8_text(original):
+            return False, (
+                f"unsupported_patch_operation: binary or non-UTF-8 target file {rel!r} cannot be "
+                "replaced by a full-file text edit"
+            ), {}
+        exact = preserve_line_endings(original, content)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8", newline="\n")
-        effective[p_rel.as_posix()] = content
+        _write_text_exact(target, exact)
+        key = p_rel.as_posix()
+        # Zero-change edits are not changes: only keep files whose final bytes differ from the base repo.
+        base_file = repo_resolved / Path(*p_rel.parts)
+        base_raw = base_file.read_bytes() if base_file.is_file() else None
+        if base_raw is not None and base_raw == exact.encode("utf-8"):
+            effective.pop(key, None)
+        else:
+            effective[key] = exact
     return True, "", effective
+
+
+def _is_utf8_text(raw: bytes) -> bool:
+    """True when `raw` is NUL-free strict UTF-8 (a file an edits map can faithfully replace)."""
+    if b"\x00" in raw:
+        return False
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def file_sha256(path: Path) -> str | None:
+    """sha256 hex digest of `path`'s bytes, or None when it is not an existing regular file."""
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def snapshot_base_hashes(repo_dir: Path, rel_paths: Sequence[str]) -> dict[str, str | None]:
+    """`{rel: sha256 | None}` for `rel_paths` in `repo_dir` (input for `expected_base_hashes`)."""
+    root = Path(repo_dir).resolve()
+    out: dict[str, str | None] = {}
+    for rel in rel_paths:
+        p_rel = validate_rel_path(rel)
+        out[p_rel.as_posix()] = file_sha256(root / Path(*p_rel.parts))
+    return out
+
+
+def _snapshot_repo_tree_hashes(repo_dir: Path) -> dict[str, str]:
+    """Capture `{rel: sha256}` of every non-ignored regular file BEFORE verification copies `repo_dir`."""
+    root = Path(repo_dir).resolve()
+    out: dict[str, str] = {}
+    for cur, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _IGNORE_DIRS]
+        cur_p = Path(cur)
+        for fn in filenames:
+            fp = cur_p / fn
+            if not fp.is_file():
+                continue
+            try:
+                out[fp.relative_to(root).as_posix()] = hashlib.sha256(fp.read_bytes()).hexdigest()
+            except OSError:
+                continue
+    return out
+
+
+# Shell metacharacters that are rejected in `test_cmd`: commands run WITHOUT a shell, so these could
+# only be an injection attempt (or, on Windows, be re-interpreted by cmd.exe for `.cmd`/`.bat` shims).
+_SHELL_METACHARS: tuple[str, ...] = ("&&", "||", ";", "|", "&", "`", "$(", ">", "<", "\n", "\r", "\x00")
+# Extra characters cmd.exe interprets inside arguments of a `.cmd` / `.bat` shim (e.g. `npm.cmd`).
+_WINDOWS_BATCH_UNSAFE: tuple[str, ...] = ('"', "%", "^", "!")
+
+# Environment variables inherited by the untrusted repository test command. Everything else
+# (API keys, `FLOTRIS_APEX_TOKEN`, `STRATA_API_KEY`, `AWS_*`, `GH_TOKEN`, ...) is dropped.
+TEST_ENV_ALLOWLIST: frozenset[str] = frozenset({
+    "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
+    "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV", "CONDA_PREFIX", "NODE_PATH", "APPDATA", "LOCALAPPDATA",
+    # Non-secret OS / toolchain locations needed for Windows process start-up and Go / Rust caches.
+    "SYSTEMDRIVE", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+    "GOPATH", "GOROOT", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "RUSTUP_HOME",
+})
+
+
+def build_test_env(work_dir: Path, extra_env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Strict allowlisted environment for the repository's own `test_cmd` (no secrets inherited).
+
+    `PYTEST_DISABLE_PLUGIN_AUTOLOAD` is deliberately NOT forced: the target repository's own pytest
+    configuration (`addopts` using plugins) must keep working. Isolated generated tests still disable
+    plugin autoload inside `_fast_worker`.
+    """
+    env: dict[str, str] = {}
+    for key, val in os.environ.items():
+        if key.upper() in TEST_ENV_ALLOWLIST:
+            env[key] = val
+    env["PYTHONUTF8"] = "1"
+    src_sub = work_dir / "src"
+    pp_parts = [str(src_sub)] if src_sub.is_dir() else []
+    pp_parts.append(str(work_dir))
+    pp_key = next((k for k in env if k.upper() == "PYTHONPATH"), "PYTHONPATH")
+    if env.get(pp_key):
+        pp_parts.append(env.pop(pp_key))
+    env["PYTHONPATH"] = os.pathsep.join(pp_parts)
+    if extra_env:
+        env.update({str(k): str(v) for k, v in extra_env.items()})
+    return env
+
+
+def _strip_windows_quotes(tok: str) -> str:
+    if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"'):
+        return tok[1:-1]
+    return tok
+
+
+def parse_test_command(test_cmd: str | Sequence[str]) -> list[str]:
+    """Split / validate `test_cmd` into an argv list that is executed WITHOUT a shell.
+
+    A string command is split with `shlex` and rejected (`ValueError`) when it contains a shell
+    metacharacter (`&&`, `||`, `;`, `|`, `&`, backticks, `$(`, `>`, `<`, newlines, NUL): command
+    chaining / redirection is never supported. A list command is already an argv vector (each element
+    is one literal argument, e.g. `["python", "-c", "import a; a.run()"]`), so only NUL bytes are
+    rejected there; Windows batch shims get the stricter check in `resolve_test_argv`.
+    """
+    if isinstance(test_cmd, str):
+        if any(m in test_cmd for m in _SHELL_METACHARS):
+            raise ValueError(
+                f"test_cmd contains a shell metacharacter (one of {' '.join(repr(m) for m in _SHELL_METACHARS)}); "
+                "commands run without a shell, so chaining/redirection is not supported"
+            )
+        try:
+            argv = shlex.split(test_cmd, posix=(os.name != "nt"))
+        except ValueError as exc:
+            raise ValueError(f"test_cmd could not be parsed: {exc}") from None
+        if os.name == "nt":
+            argv = [_strip_windows_quotes(a) for a in argv]
+    elif isinstance(test_cmd, Sequence) and all(isinstance(a, str) for a in test_cmd):
+        argv = list(test_cmd)
+    else:
+        raise ValueError("test_cmd must be a string or a sequence of strings")
+    if not argv or not argv[0].strip():
+        raise ValueError("test_cmd is empty")
+    if any("\x00" in arg for arg in argv):
+        raise ValueError("test_cmd argument contains a NUL byte")
+    return argv
+
+
+def resolve_test_argv(argv: Sequence[str], env: Mapping[str, str]) -> list[str]:
+    """Resolve `argv[0]` through the (allowlisted) PATH so `npm` -> `npm.cmd` works with `shell=False`
+    on Windows. Arguments to `.cmd` / `.bat` shims (re-parsed by cmd.exe) are additionally restricted."""
+    out = list(argv)
+    path_val = next((v for k, v in env.items() if k.upper() == "PATH"), None)
+    resolved = shutil.which(out[0], path=path_val)
+    if resolved:
+        out[0] = resolved
+    # `rstrip(" .")`: Windows ignores trailing dots / spaces, so `run.bat ` is still a batch shim.
+    if os.name == "nt" and out[0].rstrip(" .").lower().endswith((".cmd", ".bat")):
+        for arg in out[1:]:
+            if any(ch in arg for ch in (*_SHELL_METACHARS, *_WINDOWS_BATCH_UNSAFE)):
+                raise ValueError(f"test_cmd argument {arg!r} is unsafe for a Windows batch shim ({out[0]})")
+    return out
 
 
 def run_repo_test_command(
@@ -208,29 +579,26 @@ def run_repo_test_command(
     timeout_s: float = 60.0,
     extra_env: Mapping[str, str] | None = None,
 ) -> CommandResult:
-    """Execute the repository's real test command inside `work_dir`."""
-    t0 = time.monotonic()
-    env = dict(os.environ)
-    env["PYTHONUTF8"] = "1"
-    env.setdefault("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
-    src_sub = work_dir / "src"
-    pp_parts = [str(src_sub)] if src_sub.is_dir() else []
-    pp_parts.append(str(work_dir))
-    if env.get("PYTHONPATH"):
-        pp_parts.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(pp_parts)
-    if extra_env:
-        env.update(extra_env)
+    """Execute the repository's real test command inside `work_dir`.
 
-    use_shell = isinstance(test_cmd, str)
+    Security: the command is NEVER run through a shell (`shell=False`; string commands are split with
+    `shlex` and shell metacharacters raise `ValueError`), and it receives only an allowlisted
+    environment (`build_test_env`), so secrets such as `STRATA_API_KEY` / `FLOTRIS_APEX_TOKEN` are not
+    inherited by untrusted repository code.
+    """
+    t0 = time.monotonic()
+    env = build_test_env(work_dir, extra_env)
+    argv = resolve_test_argv(parse_test_command(test_cmd), env)
     try:
         proc = subprocess.run(
-            test_cmd,
+            argv,
             cwd=work_dir,
             env=env,
-            shell=use_shell,
+            shell=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
         )
         out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-4000:]
@@ -259,7 +627,7 @@ def run_isolated_repo_pytest(
             if not dest.is_relative_to(work):
                 raise ValueError(f"path escape detected: {rel!r}")
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(content, encoding="utf-8", newline="\n")
+            _write_text_exact(dest, content)
         tfile = work / "tests" / "_apex_generated_spec.py"
         tfile.parent.mkdir(parents=True, exist_ok=True)
         tfile.write_text(test_source, encoding="utf-8", newline="\n")
@@ -648,13 +1016,20 @@ def verify_repo_candidates(
         raise ValueError(f"repo_dir does not exist: {root}")
     if not candidates:
         raise ValueError("candidates must be non-empty")
+    names = [c.name for c in candidates]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise ValueError(f"duplicate candidate names: {dupes}")
+    parse_test_command(test_cmd)  # fail fast (ValueError) on shell metacharacters / empty command
     usage = new_token_usage()
 
-    # 1. Materialize & execute real `test_cmd` on every candidate in isolated checkouts
+    # 1. Snapshot repo file hashes BEFORE copying, then materialize & execute real `test_cmd`
+    initial_tree_hashes = _snapshot_repo_tree_hashes(root)
     effective_edits: list[dict[str, str]] = []
     public_results: dict[str, dict[str, Any]] = {}
     eligible: list[tuple[int, RepoCandidate, dict[str, str]]] = []
     all_touched: list[str] = []
+    base_hashes: dict[str, str | None] = {}
 
     for i, cand in enumerate(candidates):
         with tempfile.TemporaryDirectory(prefix="repo_apex_pub_") as td:
@@ -662,6 +1037,9 @@ def verify_repo_candidates(
             ok_apply, err_apply, eff = _materialize_candidate(root, work, cand)
             effective_edits.append(eff)
             all_touched.extend(eff.keys())
+            for rel in eff:
+                if rel not in base_hashes:
+                    base_hashes[rel] = initial_tree_hashes.get(rel)
             if not ok_apply:
                 public_results[cand.name] = {"ok": False, "exit_code": -1, "error": err_apply}
                 continue
@@ -706,6 +1084,7 @@ def verify_repo_candidates(
             language=lang,
             token_usage=usage,
             adapter_status=adapter_status,
+            base_hashes=dict(base_hashes),
         )
 
     # Deduplicate identical effective edits preserving earliest anchor index
@@ -740,6 +1119,7 @@ def verify_repo_candidates(
             language=lang,
             token_usage=usage,
             adapter_status=adapter_status,
+            base_hashes=dict(base_hashes),
         )
     assert adapter is not None
 
@@ -803,7 +1183,6 @@ def verify_repo_candidates(
         top_sc = max(scores.values()) if scores else 0
         tied = [(i, c, eff) for i, c, eff in unique_elig if scores[c.name] == top_sc]
         if len(tied) >= 2 and enable_differential:
-            (_, c1, e1), (_, c2, e2) = tied[0], tied[1]
             diff_meta["triggered"] = True
             d_fn = diff_gen_fn or (
                 lambda a, b: generate_repo_diff_tests_via_http(
@@ -811,32 +1190,45 @@ def verify_repo_candidates(
                     adapter=adapter, usage=usage, context_hints=adapter.context_hints(root, touched_unique),
                 )
             )
+            # Differential tests are generated from at most 2 pairs (tied[0] vs tied[1] and, for a 3+-way
+            # tie, tied[0] vs tied[2]) to bound LLM cost, merged + de-duplicated, and then EVERY tied
+            # candidate is evaluated on the exact same combined suite (no candidate is excluded).
+            pairs = [(tied[0], tied[1])] + ([(tied[0], tied[2])] if len(tied) >= 3 else [])
+            diff_meta["pairs"] = [[a[1].name, b[1].name] for a, b in pairs]
             existing_names = {nm for nm, _ in tests}
+            seen_src: set[str] = set()
             diff_tests = []
-            for nm, src in adapter.split_tests(d_fn(e1, e2)):
-                while nm in existing_names:  # never let a tie-breaker id shadow a spec/meta test id
-                    nm = f"{nm}_dup"
-                existing_names.add(nm)
-                diff_tests.append((nm, src))
+            for (_, _, ea), (_, _, eb) in pairs:
+                for nm, src in adapter.split_tests(d_fn(ea, eb)):
+                    key = src.strip()
+                    if key in seen_src:  # identical test produced by both pairs: keep one copy
+                        continue
+                    seen_src.add(key)
+                    while nm in existing_names:  # never let a tie-breaker id shadow a spec/meta test id
+                        nm = f"{nm}_dup"
+                    existing_names.add(nm)
+                    diff_tests.append((nm, src))
             if diff_tests:
-                d1_outs = _run_suite_on_edits(e1, diff_tests)
-                d2_outs = _run_suite_on_edits(e2, diff_tests)
-                d1 = {o.name for o in d1_outs if o.passed}
-                d2 = {o.name for o in d2_outs if o.passed}
-                d_valid = d1 | d2
+                d_outs_by: dict[str, list[TestOutcome]] = {}
+                d_pass_by: dict[str, set[str]] = {}
+                for _, c_t, e_t in tied:
+                    outs_t = _run_suite_on_edits(e_t, diff_tests)
+                    d_outs_by[c_t.name] = outs_t
+                    d_pass_by[c_t.name] = {o.name for o in outs_t if o.passed}
+                d_valid: set[str] = set().union(*d_pass_by.values())
                 diff_meta["valid"] = len(d_valid)
-                diff_meta["scores"] = {c1.name: len(d1 & d_valid), c2.name: len(d2 & d_valid)}
-                scores[c1.name] += len(d1 & d_valid)
-                scores[c2.name] += len(d2 & d_valid)
+                diff_meta["scores"] = {nm: len(ps & d_valid) for nm, ps in d_pass_by.items()}
+                for nm, ps in d_pass_by.items():
+                    scores[nm] += len(ps & d_valid)
                 tests = list(tests) + diff_tests
                 diff_test_names = {nm for nm, _ in diff_tests}
                 # Differential tie-breakers join the CodeT-valid set (after scoring, so no double count):
                 # the CEGIS base pass set / eval suite then include them and a repair that regresses a
                 # passing differential test is rejected by the Strict Pareto Gate.
                 valid_names |= d_valid
-                for (_, c_d, _), d_set, d_outs in ((tied[0], d1, d1_outs), (tied[1], d2, d2_outs)):
-                    pass_sets[c_d.name] = pass_sets[c_d.name] | d_set
-                    outcomes_by_name[c_d.name] = list(outcomes_by_name[c_d.name]) + list(d_outs)
+                for nm in d_pass_by:
+                    pass_sets[nm] = pass_sets[nm] | d_pass_by[nm]
+                    outcomes_by_name[nm] = list(outcomes_by_name[nm]) + list(d_outs_by[nm])
 
         best_i, best_c, best_edits = max(unique_elig, key=lambda x: scores[x[1].name])
         anchor_name = unique_elig[0][1].name
@@ -902,7 +1294,7 @@ def verify_repo_candidates(
                     else:
                         base_p = root / rel
                         if base_p.is_file():
-                            before_map[rel] = base_p.read_text(encoding="utf-8", errors="replace")
+                            before_map[rel] = base_p.read_bytes().decode("utf-8", errors="replace")
                 verdict = check_cegis_hardcoding_overfit(before_map, rep_eff, failing_for_cegis, language=adapter.language)
                 cegis_meta["anti_hardcoding"] = verdict.to_dict()
             acc, acc_reason = evaluate_pareto_cegis_acceptance(
@@ -941,21 +1333,98 @@ def verify_repo_candidates(
         language=lang,
         token_usage=usage,
         adapter_status=adapter_status,
+        base_hashes={**{r: initial_tree_hashes.get(r) for r in chosen_edits if r not in base_hashes}, **base_hashes},
     )
 
 
-def apply_edits_to_repo(repo_dir: Path, edits: Mapping[str, str]) -> list[str]:
-    """Write validated candidate edits into `repo_dir` ONLY when caller explicitly requests apply."""
+def apply_edits_to_repo(
+    repo_dir: Path,
+    edits: Mapping[str, str],
+    *,
+    expected_base_hashes: Mapping[str, str | None] | None = None,
+) -> list[str]:
+    """Write validated candidate edits into `repo_dir` ONLY when caller explicitly requests apply.
+
+    `edits` must be the `chosen_edits` of a verification run: they already hold the exact text that
+    was verified (line endings preserved), and they are written byte-for-byte (UTF-8, no newline
+    translation). Every path is validated before anything is written, and each write is read back.
+
+    Fail-closed before ANY write:
+    - an existing binary (NUL byte) or non-UTF-8 target raises `ValueError` (a text edit cannot
+      faithfully replace it);
+    - with `expected_base_hashes` (`RepoApexResult.base_hashes`), every target must still have the
+      sha256 (or absence, `None`) recorded at verification time, else `RuntimeError` (the file changed
+      concurrently; writing would overwrite the user's edit / apply on an unverified base). A target
+      missing from the mapping is also refused.
+    """
     root = Path(repo_dir).resolve()
-    written: list[str] = []
+    plan: list[tuple[str, Path, bytes]] = []
     for rel, content in edits.items():
         p_rel = validate_rel_path(rel)
         dest = (root / Path(*p_rel.parts)).resolve()
         if not dest.is_relative_to(root):
             raise ValueError(f"path escape detected: {rel!r}")
+        if not isinstance(content, str) or "\x00" in content:
+            raise ValueError(f"refusing to apply non-text content to {rel!r}")
+        if dest.is_file() and not _is_utf8_text(dest.read_bytes()):
+            raise ValueError(
+                f"unsupported_patch_operation: refusing to overwrite binary or non-UTF-8 file {rel!r}"
+            )
+        plan.append((p_rel.as_posix(), dest, content.encode("utf-8")))
+    expected: dict[str, str | None] | None = None
+    if expected_base_hashes is not None:
+        expected = {validate_rel_path(k).as_posix(): v for k, v in expected_base_hashes.items()}
+        changed: list[str] = []
+        for rel, dest, _ in plan:
+            if rel not in expected or file_sha256(dest) != expected[rel]:
+                changed.append(rel)
+        if changed:
+            raise RuntimeError(
+                "refusing to apply: target file(s) changed since verification (or have no verified base "
+                f"hash): {', '.join(changed[:10])}"
+            )
+    written: list[str] = []
+    for rel, dest, data in plan:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(content, encoding="utf-8", newline="\n")
-        written.append(p_rel.as_posix())
+        if expected is not None:
+            exp_hash = expected[rel]
+            if exp_hash is None:
+                try:
+                    fd = os.open(str(dest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                except FileExistsError:
+                    raise RuntimeError(
+                        f"refusing to apply: target file(s) changed since verification: {rel}"
+                    ) from None
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+            else:
+                if file_sha256(dest) != exp_hash:
+                    raise RuntimeError(
+                        f"refusing to apply: target file(s) changed since verification: {rel}"
+                    )
+                fd, tmp_name = tempfile.mkstemp(prefix=".flotris_apply_", dir=str(dest.parent))
+                tmp_path = Path(tmp_name)
+                try:
+                    with os.fdopen(fd, "wb") as fh:
+                        fh.write(data)
+                    if os.name != "nt":
+                        try:
+                            os.chmod(tmp_path, dest.stat().st_mode)
+                        except OSError:
+                            pass
+                    if file_sha256(dest) != exp_hash:
+                        raise RuntimeError(
+                            f"refusing to apply: target file(s) changed since verification: {rel}"
+                        )
+                    os.replace(tmp_path, dest)
+                except BaseException:
+                    tmp_path.unlink(missing_ok=True)
+                    raise
+        else:
+            dest.write_bytes(data)
+        if dest.read_bytes() != data:
+            raise OSError(f"post-apply verification failed for {rel!r}")
+        written.append(rel)
     return written
 
 
@@ -995,7 +1464,9 @@ def main() -> None:
         if "=" not in spec:
             raise ValueError(f"--candidate expects name=patch_file, got {spec!r}")
         nm, ppath = spec.split("=", 1)
-        cands.append(RepoCandidate(name=nm.strip(), unified_diff=Path(ppath.strip()).read_text(encoding="utf-8")))
+        # `read_bytes().decode("utf-8")`: preserves CRLF bytes on Python 3.11+ (`Path.read_text(newline=)` is 3.13+).
+        cands.append(RepoCandidate(name=nm.strip(),
+                                   unified_diff=Path(ppath.strip()).read_bytes().decode("utf-8")))
 
     res = verify_repo_candidates(
         args.repo,
@@ -1013,8 +1484,18 @@ def main() -> None:
         language=args.language,
     )
     applied: list[str] = []
-    if args.apply and res.chosen_public_ok and res.chosen_edits:
-        applied = apply_edits_to_repo(args.repo, res.chosen_edits)
+    apply_error = ""
+    if args.apply:
+        if res.chosen_public_ok and res.chosen_edits:
+            try:
+                applied = apply_edits_to_repo(args.repo, res.chosen_edits, expected_base_hashes=res.base_hashes)
+            except (RuntimeError, ValueError, OSError) as exc:
+                apply_error = f"--apply refused: {exc}"
+        else:
+            apply_error = (
+                "--apply refused: no candidate passed the public test command"
+                if not res.chosen_public_ok else "--apply refused: chosen candidate has no edits"
+            )
 
     summary = {
         "chosen_name": res.chosen_name,
@@ -1033,9 +1514,15 @@ def main() -> None:
         "applied_files": applied,
         "wall_s": res.wall_s,
     }
+    if apply_error:
+        summary["apply_error"] = apply_error
     if args.out:
         args.out.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(summary, indent=2, ensure_ascii=False))
+    if not res.chosen_public_ok or apply_error:
+        # Non-zero exit for CI / scripts: every candidate failed the public tests (or the patch was
+        # rejected as unsupported), or `--apply` was requested but nothing verified could be applied.
+        sys.exit(1)
 
 
 if __name__ == "__main__":

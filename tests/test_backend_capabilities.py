@@ -51,9 +51,12 @@ def _assert_no_loop_fields(body: dict) -> None:
         ("qwen3-8b", "qwen3_hybrid", "rule"),  # dense Qwen3 8B is NOT Qwen 3.8
         ("gpt-4o-mini", "openai_generic", "rule"),
         ("deepseek-v3", "openai_generic", "rule"),
-        ("qwen-agent", "qwen38_looped", "legacy_default"),
-        ("m", "qwen38_looped", "legacy_default"),
-        ("", "qwen38_looped", "legacy_default"),
+        ("Flash-Next-IQ3_S", "qwen38_looped", "rule"),
+        ("my-looped-model", "qwen38_looped", "rule"),
+        # Unknown ids default to the SAFE openai_generic family (v0.2.0-beta.1).
+        ("qwen-agent", "openai_generic", "unknown_default"),
+        ("m", "openai_generic", "unknown_default"),
+        ("", "openai_generic", "unknown_default"),
     ],
 )
 def test_classify_model_family(model, family, source):
@@ -353,17 +356,27 @@ def test_proxy_policy_strips_injected_loop_fields_only_for_non_looped_models():
     plain4, _ = apply_request_policy({"model": QWEN4, "messages": [{"role": "user", "content": "hi"}]}, cfg)
     _assert_no_loop_fields(plain4)
 
-    # Qwen 3.8 (and unknown aliases) are byte-identical to the pre-capability behaviour.
-    for model in (QWEN38, "qwen-agent"):
+    # Qwen 3.8 is byte-identical to the pre-capability behaviour; an unknown alias such as
+    # `qwen-agent` defaults to openai_generic (loop fields stripped) unless the family is forced.
+    forced = ProxyPolicyConfig(enable_adaptive_superloop=True, adaptive_agent_super_scale=0.5, plain_default_loop_passes=2,
+                               backend_family="qwen38_looped")
+    for model, policy in ((QWEN38, cfg), ("qwen-agent", forced)):
         req = _tool_req(model)
-        out_auto, tel_auto = apply_request_policy(req, cfg, headers=hdr)
+        out_auto, tel_auto = apply_request_policy(req, policy, headers=hdr)
         out_legacy, tel_legacy = apply_request_policy(req, legacy, headers=hdr)
         assert out_auto == out_legacy and out_auto["loop_passes"] >= 2 and out_auto["super_scale"] == 0.5
         assert tel_auto.stripped_backend_fields == () and tel_auto.adaptive_reason == tel_legacy.adaptive_reason
+    out_alias, tel_alias = apply_request_policy(_tool_req("qwen-agent"), cfg, headers=hdr)
+    _assert_no_loop_fields(out_alias)
+    assert {"loop_passes", "super_scale"} <= set(tel_alias.stripped_backend_fields)
 
-    passthrough = {"model": "m", "messages": [], "loop_passes": 2}
+    passthrough = {"model": QWEN38, "messages": [], "loop_passes": 2}
     same, _ = apply_request_policy(passthrough, ProxyPolicyConfig(enabled=False))
     assert same is passthrough
+    # Even with the policy disabled, an unknown id (openai_generic default) never receives loop fields.
+    disabled_unknown, _ = apply_request_policy({"model": "m", "messages": [], "loop_passes": 2},
+                                               ProxyPolicyConfig(enabled=False))
+    _assert_no_loop_fields(disabled_unknown)
     disabled_q4, _ = apply_request_policy({"model": QWEN4, "messages": [], "loop_passes": 2}, ProxyPolicyConfig(enabled=False))
     _assert_no_loop_fields(disabled_q4)
 

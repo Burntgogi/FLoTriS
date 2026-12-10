@@ -227,7 +227,8 @@ def test_lcb_apex_strict_pareto_cegis_and_2way_tie_skip(monkeypatch):
         "T2": {"mock_lcb_1": {"code": "print(2)\n", "tokens": 100, "wall_s": 1.0, "finish": "stop"}},
         "T3_cd": {"mock_lcb_1": {"code": "print(2)\n", "tokens": 110, "wall_s": 1.1, "finish": "stop"}},
     }
-    res = ubr.run_single_item_apex_coding("livecodebench", item, base_url="http://x", model="m", api_key="", reuse_caches=reuse)
+    res = ubr.run_single_item_apex_coding("livecodebench", item, base_url="http://x", model="qwen3.8-flash-next",
+                                         api_key="", reuse_caches=reuse)
     # Only C_div + CEGIS called (A_base and B_cd reused!)
     assert calls == ["C_div", "T2"]
     assert res["chosen"] == "A_base_cegis"

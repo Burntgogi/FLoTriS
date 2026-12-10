@@ -13,6 +13,13 @@ Proves invariants and locks down every counterexample found across:
 
 from __future__ import annotations
 
+import pytest
+
+pytest.importorskip("hypothesis", reason="optional dependency `hypothesis` not installed (pip install 'flotris[dev]')")
+pytest.importorskip("numpy", reason="optional dependency `numpy` not installed (pip install 'flotris[dev]')")
+pytestmark = [pytest.mark.optional_hypothesis, pytest.mark.optional_numpy]
+
+
 import ast
 import http.client
 import http.server
@@ -166,7 +173,7 @@ def test_inv_proxy_rejects_bool_and_nonfinite_adaptive_overrides(bad_passes: Any
         adaptive_agent_super_scale=0.5,
     )
     req = {
-        "model": "qwen-agent",
+        "model": "qwen3.8-fn-agent",  # explicit looped id: unknown ids default to openai_generic
         "messages": [{"role": "user", "content": "hi"}],
         "tools": [{"type": "function", "function": {"name": "t", "parameters": {}}}],
         "loop_passes": bad_passes,

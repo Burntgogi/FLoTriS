@@ -358,7 +358,9 @@ def test_interleaved_stream_validates_each_call_and_each_choice() -> None:
     assert repair.repaired == 1
 
 
+@pytest.mark.optional_numpy
 def test_family_bootstrap_keeps_twins_paired_and_equal_weights() -> None:
+    pytest.importorskip("numpy", reason="optional dependency `numpy` not installed (pip install 'flotris[dev]')")
     records = [dict(family=f, task_id=(f, twin), seed=s, base=True, cand=f % 2)
                for f in range(12) for twin in range(4) for s in range(3)]
     clustered = family_clustered_relative_ci(records)
@@ -380,7 +382,9 @@ def test_family_bootstrap_keeps_twins_paired_and_equal_weights() -> None:
     assert report["relative_gain_lower95_pct"] == round(100 * clustered["lower95"], 2)
 
 
+@pytest.mark.optional_numpy
 def test_eval_harness_kill_gates_and_goal_tiers() -> None:
+    pytest.importorskip("numpy", reason="optional dependency `numpy` not installed (pip install 'flotris[dev]')")
     base = [
         TaskResult(f"t{i}", passed=(i < 50), tool_calls=20, output_tokens=3000, wall_seconds=40.0,
                    premature_stop=False, decode_tok_s=30.0, mtp_acceptance=0.80, seed=42)

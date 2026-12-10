@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
+pytest.importorskip("numpy", reason="optional dependency `numpy` not installed (pip install 'flotris[dev]')")
+pytest.importorskip("torch", reason="optional dependency `torch` not installed (pip install 'flotris[train]')")
+pytestmark = [pytest.mark.optional_numpy, pytest.mark.optional_torch]
+
+
 import json
 import struct
 from pathlib import Path

@@ -248,13 +248,13 @@ def test_apex_engine_all_four_regimes_end_to_end():
 def test_proxy_adaptive_superloop_and_live_apex_verify_endpoint():
     cfg = ProxyPolicyConfig(enable_adaptive_superloop=True, adaptive_base_passes=2, adaptive_error_passes=3)
     # Plain chat untouched
-    plain_req = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+    plain_req = {"model": "qwen3.8-flash-next", "messages": [{"role": "user", "content": "hi"}]}
     out_plain, tel_plain = apply_request_policy(plain_req, cfg)
     assert out_plain == plain_req and tel_plain.adaptive_loop_passes is None
 
     # Agent error turn boosts loop_passes=3
     err_req = {
-        "model": "m",
+        "model": "qwen3.8-flash-next",  # explicit looped id (unknown ids are openai_generic)
         "tools": [{"type": "function", "function": {"name": "run_tests", "parameters": {}}}],
         "messages": [
             {"role": "assistant", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "run_tests", "arguments": "{}"}}]},
@@ -291,6 +291,8 @@ def test_proxy_adaptive_superloop_and_live_apex_verify_endpoint():
     assert out_del_body["loop_passes"] == 3 and "fn_loop_delegate" not in out_del_body and tel_del_body.adaptive_reason == "error_recovery_boost"
 
     # Live HTTP POST /fn-proxy/apex-verify
+    cfg.enable_apex_http = True  # APEX HTTP endpoints are opt-in (v0.2.0-beta.1)
+    cfg.apex_auth_token = "test-apex-token"
     state = ProxyState("http://127.0.0.1:9", "", cfg)
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     port = srv.server_address[1]
@@ -314,7 +316,7 @@ def test_proxy_adaptive_superloop_and_live_apex_verify_endpoint():
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/fn-proxy/apex-verify",
             data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Authorization": "Bearer test-apex-token"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=30) as r:

@@ -1,4 +1,4 @@
-FLoTriS — 3-Stage Loop-Shift Proxy for Qwen 3.8 Flash-Next & Independent FLoTriS-APEX Verification Engine (Plain Technical Summary, v0.2.0)
+FLoTriS — Model-Agnostic Loop-Shift Proxy & Independent FLoTriS-APEX Verification Engine for Local OpenAI-Compatible LLMs (Plain Technical Summary, v0.2.0-beta.1)
 
 1. The Problem
 Qwen 3.8 Flash-Next (IQ3_S, 3-bit quantization) is a 125B-class MoE model that runs locally on dual RTX 3090 GPUs (48 GB VRAM) with zero API cost.
@@ -32,7 +32,14 @@ New in v0.2.0:
 8) Multi-language LanguageAdapter APEX (--language): full pipeline for Python (pytest) and JavaScript/Node (node --test, zero dependencies, ESM/CJS; Node >= 18, offline-verified on Node 22 [v22.23.5], live-verified on Node 24 [v24.22.1]). Go (go test) and Rust (cargo test) adapters have unit-tested parsers/classifiers and fail-closed toolchain checks but are not yet live-verified.
 9) AST/token anti-hardcoding gate (on by default): a CEGIS repair that newly adds literal tables or branches mapping failing-test inputs to expected outputs is rejected as rejected_hardcoding_overfit.
 
-3. Empirical Verification Results (Local 2x RTX 3090, IQ3_S, 0% Hidden Leakage)
+New in v0.2.0-beta.1 (release hardening):
+10) HTTP APEX endpoints off by default: POST /fn-proxy/apex-verify and /fn-proxy/apex-repo-verify return 403 unless the proxy is started with --enable-apex-http. When enabled they require a Bearer token (from the env var named by --apex-auth-token-env, default FLOTRIS_APEX_TOKEN, or a one-time token printed only to stderr), Content-Type: application/json (else 415), and no Origin header (browser requests get 403). The token is never forwarded upstream.
+11) Test commands run without a shell: shlex parsing with shell=False, shell metacharacters rejected (HTTP 400), Windows .cmd/.bat shims refuse batch-unsafe arguments, and the child process gets an allowlisted environment (API keys and tokens from the proxy environment are not passed through).
+12) Fail-closed patch application: unified diffs that delete, rename, copy or change file modes, binary patches, NUL bytes and non-UTF-8 results are rejected. CRLF files keep CRLF, and --apply writes bytes exactly. --apply refuses and flotris-apex exits 1 when no candidate passes the public test command.
+13) Tie-break fix: a 3-way (or wider) tie used to compare only tied[:2]. Now at most two differential LLM calls (tied[0] vs tied[1], tied[0] vs tied[2]) produce a merged test set that scores every tied candidate.
+14) Unknown model ids now default to the openai_generic backend family (no loop fields). Looped behavior is inferred only for qwen3.8 / qwen38 / flash-next / looped names or when --backend-family qwen38_looped is given. Upstream connection failures return JSON 502, timeouts 504.
+
+3. Empirical Verification Results (Historical: Qwen 3.8 Flash-Next, Local 2x RTX 3090, IQ3_S, 0% Hidden Leakage; raw logs not bundled)
 - Multi-File Hard Coding (16 tasks, external pytest):
   - Stock T=1 (Baseline): 3/16 (18.8%) — hard10 3/10 (30.0%), unseen6 0/6 (0.0%).
   - Stage 2 Delegated Solvers (same run): A_base 9/16 (56.3%), B_super 8/16 (50.0%), C_diverse 9/16 (56.3%).
@@ -48,7 +55,7 @@ New in v0.2.0:
 - Quality Guardrails:
   - 3-Probe (Korean / Math / Vision): 3/3 pass.
   - Non-thinking direct coding (direct8): 6/8 (0% regression).
-  - Local automated test suite: pytest 362 passed at v0.2.0 (130 passed at v0.1.0-beta.1).
+  - Local automated test suite: pytest 533 passed dev / 439 passed, 9 skipped clean Python 3.11 at v0.2.0-beta.1 (362 at v0.2.0, 130 at v0.1.0-beta.1).
 
 4. Confirmed Limits & Remaining Track
 - Model ceiling: sliding_quantile_heap and rational_rref_solver failed hidden tests across all 3 candidates (oracle=0) in the clean single run.
@@ -60,8 +67,14 @@ New in v0.2.0:
   - Colab AIME 2025 (30 @ 24k): T1 28/30 (93.3%), T2 26/30 (86.7%, -16.2% tok), T3_cd 28/30 (93.3%, -14.9% tok).
   - GPQA-Diamond: unmeasured (deferred due to HF gated access).
 
-5. Phase C: Model-Agnostic & Multi-Language 10-Repo Live Verification (v0.2.0)
+5. Phase C: Model-Agnostic & Multi-Language 10-Repo Live Verification (v0.2.0, bundled artifact)
 Setup: Qwen4-35B-A3B UD-Q8_K_XL, Strata 0.1.77 (DFlash2, no --loop-adapter), 2x RTX 3090, commit 87c0c74, backend family qwen4_moe. 10 compact repos (5 Python pytest + 5 JavaScript ESM node --test), hidden tests withheld. Raw data: outputs/qwen4_35b_multilang_pr_eval.json.
 - Run 1 (fixture candidates, including deliberately defective ones): anchor 1/10 (10%) -> pool oracle 6/10 (60%) -> FLoTriS-APEX 10/10 (100%). matched_expected_choice 10/10, 0 reversals, 10/10 repos unmodified, 0 errors. All 4 repos where every candidate failed were rescued by Unanimous-Failure Pareto CEGIS (py_ledger_cegis +3, py_antihack_trap +7, js_invoice_cegis +11, js_antihack_trap +3 after an 8 vs 9 differential tie-break). One repair (py_semver_range) failed public tests and was rejected. 246.55s total (24.7s/repo), 30 LLM calls, 92,733 tokens.
 - Run 2 (--generate-candidates, full end-to-end): anchor 10/10 (100%) -> FLoTriS-APEX 10/10 (100%). 0 reversals across 8 differential tie-breaks, 1 CEGIS +1 promotion on js_invoice_cegis. 378.83s total (37.9s/repo), 63 LLM calls, 144,053 tokens.
 - Disclosure: the 8-bit Qwen4-35B-A3B already solves these 10 compact repos on its own, so Run 2 shows +0 net gain. It demonstrates zero-regression safety and protocol compatibility on a non-looped backend; the recovery gain (+90 pp vs anchor, +40 pp vs pool oracle) comes from Run 1, where defective candidates are supplied. Live mode does not run the offline leakage audit or the offline anti-hardcoding trap/control. One call per run was truncated at the token limit. Live execution is verified on Python and JavaScript/Node only; Go/Rust adapters are unit-tested but not live-verified.
+
+6. Phase C-2: 16 GB Consumer GPU Hard16 (Qwen4-35B-A3B GSQ-RCO-IQ3_XXS, commit df02dff)
+Raw data: outputs/qwen4_35b_iq3xxs_hard16_eval.json. A_base strict solo 6/16 -> A_base + Auto-Salvage 10/16 -> FLoTriS-APEX 10/16 (0 reversals). All +4 came from Auto-Salvage; 3-candidate selection + CEGIS added +0 (Experimental).
+- Correction (v0.2.0-beta.1): on exact_poly_gcd all three candidates tied at 20/20 on the valid spec tests. A tied[:2] bug meant the differential tie-break scored only A_base and C_diverse (+6 each), so B_analytical, the only hidden-passing candidate, was excluded. The bug is fixed in 0.2.0-beta.1; the C-2 numbers are the pre-fix run and were not re-measured.
+
+Status labels: Sections 1-4 (Qwen 3.8 Flash-Next Hard16 12/16, AIME 2025 29/30, HumanEval+ Think 95.12%, Git PR 5/5) are Historical: measured on earlier commits, raw logs not bundled. Sections 5-6 are backed by bundled JSON artifacts. Multi-candidate selection on top of a single anchor is Experimental (+0 net in Phase C Run 2 and Phase C-2).

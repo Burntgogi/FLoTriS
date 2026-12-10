@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flotris"
-version = "0.2.0"
-description = "FLoTriS — Qwen 3.8 Flash-Next Tri-Stage Loop-Shift Proxy & Autonomous FLoTriS-APEX Verification Engine"
+version = "0.2.0b1"
+description = "FLoTriS — Tri-Stage Loop-Shift Proxy & Model-Agnostic Multi-Language APEX Verification Harness"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
@@ -13,16 +13,22 @@ authors = [{ name = "Serio" }]
 keywords = ["qwen", "strata", "looped-llm", "cegis", "coding-agent", "apex", "iq3_s"]
 dependencies = [
     "pytest>=8.0",
+    "jsonschema>=4.20",
 ]
 
 [project.optional-dependencies]
+dev = [
+    "hypothesis>=6.100",
+    "numpy>=1.26",
+]
 bench = [
     "datasets>=2.18",
     "numpy>=1.26",
     "sympy>=1.12",
 ]
-dev = [
-    "jsonschema>=4.20",
+train = [
+    "torch>=2.1",
+    "numpy>=1.26",
 ]
 
 [project.scripts]
@@ -36,3 +42,8 @@ include = ["fn_adapter*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "optional_torch: test module needs the optional `torch` package (pip install 'flotris[train]')",
+    "optional_numpy: test module needs the optional `numpy` package (pip install 'flotris[dev]')",
+    "optional_hypothesis: test module needs the optional `hypothesis` package (pip install 'flotris[dev]')",
+]

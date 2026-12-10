@@ -14,7 +14,23 @@ import dataclasses
 import math
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
+
+
+class _LazyNumpy:
+    """Import numpy on first use: the statistics helpers need it, but importing this module (e.g. via
+    `apex_engine` -> `hikari_option_a_live`) must work in a core install without numpy."""
+
+    def __getattr__(self, name: str):
+        try:
+            import numpy
+        except ImportError as exc:  # pragma: no cover - exercised only without numpy
+            raise ImportError(
+                "numpy is required for fn_adapter.eval_harness statistics; install `flotris[dev]` or `numpy`"
+            ) from exc
+        return getattr(numpy, name)
+
+
+np = _LazyNumpy()
 
 
 @dataclasses.dataclass

@@ -65,12 +65,21 @@ class ProxyPolicyConfig:
     adaptive_retry_super_scale: float | None = None
     emit_super_scale: bool = True
     # Backend capability handling:
-    #   "auto" (default): strip unsupported loop fields only for model ids that positively match a
-    #       non-looped family (e.g. `Qwen4-35B-A3B`); Qwen 3.8 and unknown ids pass through unchanged.
-    #   None / "none": never sanitise. A family name forces that family's capabilities.
+    #   "auto" (default): explicit Qwen 3.8 / Flash-Next / Looped model ids pass through unchanged;
+    #       every other id (known non-looped families AND unknown ids, which default to
+    #       `openai_generic`) has unsupported loop / super-scale fields stripped.
+    #   None / "none": never sanitise. A family name forces that family's capabilities
+    #       (e.g. `qwen38_looped` for a looped server behind an alias such as `qwen-agent`).
     backend_family: str | None = "auto"
     # Force-strip `loop_passes` / `loop_cd_omega` / `fn_loop_delegate` (vanilla upstream without loops).
     omit_loop_passes: bool = False
+    # APEX HTTP verification endpoints (`/fn-proxy/apex-verify`, `/fn-proxy/apex-repo-verify`) execute
+    # repository test commands and generated tests, so they are DISABLED by default (HTTP 403). When
+    # enabled, every request must carry `Authorization: Bearer <apex_auth_token>`, use
+    # `Content-Type: application/json`, and carry no browser `Origin` header. An empty token with
+    # `enable_apex_http=True` makes `ProxyState` generate a random one (never unauthenticated).
+    enable_apex_http: bool = False
+    apex_auth_token: str = dataclasses.field(default="", repr=False)
 
 
 @dataclasses.dataclass
@@ -233,8 +242,9 @@ def resolve_backend_caps(req: Dict[str, Any], cfg: ProxyPolicyConfig) -> Optiona
     if fam in ("none", "passthrough", "off"):
         caps = None
     elif fam == "auto":
-        family, source = classify_model_family(model)
-        caps = None if (source != "rule" or capabilities_for_family(family).supports_loop_passes) else infer_backend_capabilities(model)
+        # Unknown ids classify as `openai_generic` (safe default), so only explicit looped ids pass.
+        family, _source = classify_model_family(model)
+        caps = None if capabilities_for_family(family).supports_loop_passes else infer_backend_capabilities(model)
     else:
         caps = infer_backend_capabilities(model, explicit={"model_family": fam})
     if cfg.omit_loop_passes:

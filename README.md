@@ -9,9 +9,11 @@
 <h1 align="center">FLoTriS</h1>
 
 <p align="center">
-  <strong>3-Stage Loop-Shift Proxy for Qwen 3.8 Flash-Next &amp; Independent <code>FLoTriS-APEX</code> Verification Engine (3-Candidate · Counterexample · CEGIS)</strong><br>
-  Combines Stage 1 fast default routing (<code>T=1</code>), Stage 2 delegated loop shifting (<code>T=2/3</code>), and Stage 3 independent <code>FLoTriS-APEX</code> verification on local 3-bit consumer GPUs (<code>IQ3_S</code>).
+  <strong>Tri-Stage Loop-Shift Proxy &amp; Model-Agnostic Multi-Language <code>FLoTriS-APEX</code> Verification Harness</strong><br>
+  An OpenAI-compatible policy proxy (<code>flotris-proxy</code>) plus an isolated patch-verification and repair harness (<code>flotris-apex</code>) for Python and JavaScript repositories, usable with looped <code>Qwen 3.8</code> or any non-looped OpenAI-compatible backend.
 </p>
+
+<p align="center"><code>v0.2.0-beta.1</code> (<code>0.2.0b1</code>) · release-hardening beta</p>
 
 <p align="center">
   Built by <strong>Serio</strong> · Powered by
@@ -22,13 +24,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Hardware-2%C3%97%20RTX%203090%20(IQ3__S)-1f6feb?style=flat-square" alt="Hardware: 2x RTX 3090 IQ3_S">
-  <img src="https://img.shields.io/badge/Hard%2016%20Clean-12%2F16%20(75.0%25%20%C2%B7%204.0%C3%97)-2ea043?style=flat-square" alt="Hard 16 Clean Single-Run: 12/16">
-  <img src="https://img.shields.io/badge/AIME%202025-96.7%25%20(29%2F30%20%C2%B7%20-14.1%25%20tok)-1f6feb?style=flat-square" alt="AIME 2025 96.7%">
-  <img src="https://img.shields.io/badge/HumanEval%2B%20Think-95.1%25%20(-39.2%25%20tok%20%C2%B7%20-8.3%25%20time)-1f6feb?style=flat-square" alt="HumanEval+ Think 95.1%">
-  <img src="https://img.shields.io/badge/Live%20Git%20PR-5%2F5%20(100%25%20%C2%B7%200%20Mutation)-8957e5?style=flat-square" alt="Live Git PR 5/5">
-  <img src="https://img.shields.io/badge/Multi--Lang%20PR%20(Py%20%2B%20JS)-10%2F10%20(Qwen4--35B--A3B)-8957e5?style=flat-square" alt="Multi-Language 10-Repo PR 10/10 on Qwen4-35B-A3B">
-  <img src="https://img.shields.io/badge/Local%20Tests-362%20Passed-2ea043?style=flat-square" alt="Local Tests 362 Passed">
+  <img src="https://img.shields.io/badge/Version-v0.2.0--beta.1-1f6feb?style=flat-square" alt="Version v0.2.0-beta.1">
+  <img src="https://img.shields.io/badge/Verify%20%26%20Repair%20Harness%20(Py%20%2B%20JS)-Run%201%2010%2F10-2ea043?style=flat-square" alt="Isolated multi-language verification and repair harness: Run 1 10/10">
+  <img src="https://img.shields.io/badge/Auto--Salvage%20(16GB%20Qwen4%20IQ3__XXS)-6%2F16%20%E2%86%92%2010%2F16-2ea043?style=flat-square" alt="Auto-Salvage 6/16 to 10/16 on 16GB Qwen4 IQ3_XXS">
+  <img src="https://img.shields.io/badge/BackendCapabilities-0%20protocol%20errors%20(non--looped%20Qwen4)-8957e5?style=flat-square" alt="BackendCapabilities: 0 protocol errors on non-looped Qwen4">
+  <img src="https://img.shields.io/badge/Source%20Repo%20Mutation-0-8957e5?style=flat-square" alt="0 source repository mutation">
+  <img src="https://img.shields.io/badge/Multi--Candidate%20Selection-Experimental%20(%2B0%20net)-d29922?style=flat-square" alt="Multi-candidate selection: experimental, +0 net gain on bundled runs">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-d29922?style=flat-square" alt="License: Apache-2.0"></a>
 </p>
 
@@ -42,7 +43,23 @@
   <a href="#acknowledgments">Acknowledgments</a>
 </p>
 
-**FLoTriS** (*Flash-Next · Loop · Tri · Shift*) leaves the base 3-bit `Qwen3.8-Flash-Next (IQ3_S)` weights completely untouched and separates inference control and verification into **three explicit stages**, preserving everyday throughput while dramatically lifting multi-file coding and reasoning accuracy.
+**FLoTriS** (*Flash-Next · Loop · Tri · Shift*) leaves model weights untouched and separates inference control and verification into **three explicit stages**: a fast default route, delegated loop shifting for looped `Qwen 3.8` backends, and an isolated verification harness that checks candidate patches against a repository's own tests and independently generated tests.
+
+### What the bundled artifacts show
+
+Every claim in this table can be checked against a raw artifact committed in [`outputs/`](outputs/):
+
+| Claim | Evidence | Artifact |
+| --- | --- | --- |
+| **Isolated multi-language verification & repair harness** (Python `pytest` + JavaScript `node --test`) | `Run 1`: `10/10` hidden-test pass from fixture candidates (anchor `1/10`, pool oracle `6/10`), `0` reversals | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
+| **Auto-Salvage** (recovers public-passing workspaces when an agent hits the turn cap) | `Hard16` on a 16 GB GPU, `Qwen4-35B-A3B IQ3_XXS`: strict `A_base` `6/16` → `A_base + Auto-Salvage` `10/16` | [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **AST anti-hardcoding gate** | Flags the 4-entry lookup table in `arc191_c`'s promoted CEGIS repair (`rejected_hardcoding_overfit`) | [`stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json) |
+| **Model-agnostic `BackendCapabilities`** | `0` protocol errors on the non-looped `Qwen4-35B-A3B` (no `loop_passes` sent; `93` LLM calls across both runs) | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
+| **`0` source repository mutation** | `10/10` repos unmodified in both live runs; all checks run in temporary copies | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
+
+> **Experimental: multi-candidate APEX selection.** On the bundled runs, choosing between 3 candidates (CodeT filter + differential tie-break + CEGIS) adds **`+0`** over `A_base + Auto-Salvage`: `Qwen4` `Run 2 10/10` (the anchor alone already scores `10/10`), `Qwen4` `Hard16 10/16` (all `+4` gains come from Auto-Salvage), and `LiveCodeBench stratified40 36/40` (**Qwen 3.8 IQ3_S, tied T1**; a separate model from the `Qwen4` runs), which ties `T1`. Treat the selection stage as experimental until a run shows a net gain.
+>
+> **Historical measurements.** The earlier `Qwen 3.8` local results (`Hard16 12/16`, `AIME 2025 29/30`, `HumanEval+ Think 95.1%`, `5/5` live Git PR) were measured locally. Their raw per-item `.jsonl` logs are **not bundled** in this repository, so they are reported below as historical measurements and cannot be re-checked from the repository alone.
 
 ```bash
 flotris-apex \
@@ -57,9 +74,12 @@ flotris-apex \
 
 ## Core Features
 
+> Stage 1 and Stage 2 numbers below are **historical local measurements** on looped `Qwen 3.8 IQ3_S` (raw per-item logs not bundled).
+
 ### Stage 1 · Fast Default Proxy (`flotris-proxy`, `T=1`)
-- Plain chat and undelegated tool calls automatically run at `loop_passes=1`, sustaining `123–134 tok/s` full speed with zero added latency.
-- On `HumanEval+ Direct (164)`, forcing `T=2` on non-thinking direct code degraded accuracy by `-1.83 pp` and added `+33%` wall-time; Stage 1 default routing eliminates this regression by design.
+- Plain chat and undelegated tool calls automatically run at `loop_passes=1`, sustaining `123–134 tok/s` full speed with zero added latency (historical, `2× RTX 3090`).
+- On `HumanEval+ Direct (164)`, forcing `T=2` on non-thinking direct code degraded accuracy by `-1.83 pp` and added `+33%` wall-time (historical); Stage 1 default routing avoids this by design.
+- Upstream outages return JSON `HTTP 502` (unreachable) / `HTTP 504` (timeout) instead of dropping the client connection.
 - Includes `--omit-super-scale` for drop-in compatibility in front of vanilla [`Niko1221/Strata`](https://github.com/Niko1221/Strata) and standard OpenAI-compatible servers (vLLM, llama.cpp, etc.).
 
 ### Stage 2 · Delegated Adaptive Loop Shift (Vanilla `T=2` / Auto `T=3` on Error)
@@ -68,16 +88,22 @@ flotris-apex \
 - On `HumanEval+ Think (164)`, vanilla `T=2` compressed thinking tokens by **`-39.2%`**, simultaneously lifting accuracy (`93.90% → 95.12%`, `+3/-1`) and cutting total wall-time (`-8.3%`, `-138.8s`, length caps `1→0`).
 - On `AIME 2025 (30 @ 24k)`, vanilla `T=2` raised accuracy from `93.33% → 96.67%` (`29/30`, `+2/-1`) while reducing thinking tokens by **`-14.1%`** with `0` length caps.
 
-### Stage 3 · Independent `FLoTriS-APEX` Verification Engine (`flotris-apex` / `/fn-proxy/apex-repo-verify`)
-An independent verification pipeline invoked explicitly for high-stakes multi-file bugs and pull requests:
-- **0ms 3-Candidate Exploration on One Server**: Switches per-request parameters with zero model reloads or extra VRAM across `A_base (T=2, temp=0.0)`, `B_super (isolated 4.0 MB coding adapter)`, and `C_diverse (T=2, temp=0.65)`.
-- **Auto-Salvage (Turn-Cap Recovery)**: Automatically recovers syntactically valid, public-test-passing workspaces even when an agent hits the turn limit without calling `finish()`.
-- **Zero-Confirmation-Bias Counterexamples**: Synthesizes edge-case and metamorphic/property pytest tests strictly from the issue/spec and pre-edit base repo without ever showing candidate diffs. Unanimous hallucinated tests are discarded by the CodeT filter, and top-candidate ties are resolved with a Differential Tie-Breaker targeting only the unified diff.
-- **Strict Pareto CEGIS + Unanimous-Failure Rescue**: Repairs failing code in one surgical pass and promotes it ONLY if it passes **public tests + 0 regressions on existing passes + strict pass-count increase**. Even when all candidates miss the same spec contract, clean assertion/`DID NOT RAISE` failures (strictly excluding `ImportError`/`SyntaxError`/`TypeError`/timeouts) are safely routed to Pareto-gated CEGIS rescue.
-- **Isolated Repository Protection**: Runs every check inside disposable temporary checkouts excluding `.git`/caches — never mutates the live repository unless `--apply` is explicitly passed.
+### Stage 3 · Independent `FLoTriS-APEX` Verification Harness (`flotris-apex` / `/fn-proxy/apex-repo-verify`)
+An independent verification pipeline invoked explicitly for multi-file bugs and pull requests:
+- **Isolated Repository Protection**: Runs every check inside disposable temporary copies excluding `.git`/caches and never mutates the live repository unless `--apply` is passed. `--apply` is fail-closed: it writes byte-for-byte what was verified (CRLF preserved) and refuses deletions, renames, copies, mode changes and binary patches.
+- **Auto-Salvage (Turn-Cap Recovery)**: Recovers syntactically valid, public-test-passing workspaces when an agent hits the turn limit without calling `finish()`.
+- **Zero-Confirmation-Bias Counterexamples**: Synthesizes edge-case and metamorphic/property tests strictly from the issue/spec and pre-edit base repo, without showing candidate diffs. Tests that every candidate fails are discarded by the CodeT filter.
+- **Strict Pareto CEGIS + Unanimous-Failure Rescue + Anti-Hardcoding Gate**: Repairs failing code in one pass and promotes it only with **public tests passing + 0 regressions + a strict pass-count increase**, and only if the repair does not memorise failing-test literals.
+- **Experimental · Multi-Candidate Selection**: Up to 3 candidates (`A_base`, `B_*`, `C_diverse`) generated by switching per-request parameters on one server; ties are resolved with a Differential Tie-Breaker that evaluates **every** tied candidate on the same differential suite. Net gain over `A_base + Auto-Salvage` on the bundled runs is `+0` (see above).
 
-**New in `v0.2.0`:**
-- **Model-Agnostic `BackendCapabilities`** (`--backend-family auto|qwen38_looped|qwen4_moe|qwen3_hybrid|openai_generic`): Infers the backend family from the model id and strips request fields the backend does not support (`loop_passes`, `super_scale`, `loop_cd_omega`, `X-FN-Loop-Delegate`) before they reach the wire. Looped `Qwen 3.8` keeps its `T=2` APEX profiles; non-looped MoE backends such as `Qwen4-35B-A3B` receive plain OpenAI-compatible requests, so no `loop_passes` field leaks into a server that would answer HTTP 400. Unknown model ids keep the legacy `Qwen 3.8` behaviour.
+**New in `v0.2.0-beta.1` (release hardening):**
+- **APEX HTTP endpoints are opt-in and authenticated**: `/fn-proxy/apex-verify` and `/fn-proxy/apex-repo-verify` return `403` unless the proxy starts with `--enable-apex-http`. Requests then need `Authorization: Bearer $FLOTRIS_APEX_TOKEN` (`401`), `Content-Type: application/json` (`415`) and no browser `Origin` header (`403`). Test commands run without a shell, reject shell metacharacters (`400`), and inherit only an allowlisted environment (no `STRATA_API_KEY`, `FLOTRIS_APEX_TOKEN`, `AWS_*`, ...). See [RUNBOOK.md](RUNBOOK.md#3-security-model).
+- **Safe unknown-model default**: model ids that do not explicitly name Qwen 3.8 / Flash-Next / Looped now default to `openai_generic`, so private loop fields never reach third-party servers. Use `--backend-family qwen38_looped` for a looped server behind an alias such as `qwen-agent`.
+- **Fixed 3-way tie bug**: the differential tie-breaker previously scored only `tied[:2]`; it now evaluates every tied candidate (this caused the `exact_poly_gcd` miss below).
+- **`flotris-apex` exits `1`** when no candidate passes the public tests; the repository's own pytest plugins are no longer disabled.
+
+**Added in `v0.2.0`:**
+- **Model-Agnostic `BackendCapabilities`** (`--backend-family auto|qwen38_looped|qwen4_moe|qwen3_hybrid|openai_generic`): Infers the backend family from the model id and strips request fields the backend does not support (`loop_passes`, `super_scale`, `loop_cd_omega`, `X-FN-Loop-Delegate`) before they reach the wire. Looped `Qwen 3.8` keeps its `T=2` APEX profiles; non-looped MoE backends such as `Qwen4-35B-A3B` receive plain OpenAI-compatible requests, so no `loop_passes` field leaks into a server that would answer HTTP 400.
 - **Multi-Language `LanguageAdapter` APEX** (`--language auto|python|javascript|go|rust`): The counterexample → Differential → Pareto CEGIS pipeline runs through a per-language adapter (test-file collection, lexically aware test splitting, single-test execution in a temp checkout, clean-assertion vs. broken-test classification, language-specific prompts). Full pipeline: **Python** (`pytest`) and **JavaScript/Node** (`node --test` with `node:assert/strict`, zero dependencies, ESM `.mjs` / CommonJS `.cjs`; adapter requires Node ≥ 18, offline-verified on Node 22 [`v22.23.5`], live-verified on Node 24 [`v24.22.1`]). **Go** (`go test -run`) and **Rust** (`cargo test --exact`) adapters ship with unit-tested splitters/classifiers and fail-closed toolchain checks, but have not yet been verified in a live run.
 - **AST/Token Anti-Hardcoding Pareto Gate** (on by default, `--no-anti-hardcoding` to disable): A CEGIS repair is rejected with `rejected_hardcoding_overfit` when it *newly* introduces literal lookup tables, literal-equality branches or verbatim strings that map failing-test inputs to expected outputs (Python via `ast`, JS/TS and others via a comment/string-aware token scanner; trivial literals and well-known constants never count). Applied offline to the recorded `LiveCodeBench` run, it flags `arc191_c`'s promoted `A_base_cegis` (a 4-entry `lookup_table`) — see the special-judge re-grade below.
 - **Offline Special-Judge Re-Grader** (`python -m fn_adapter.lcb_regrade`): Re-grades recorded `LiveCodeBench` outputs for multi-answer problems with a problem-specific checker (no LLM calls, read-only, manifest hash verified).
@@ -111,7 +137,7 @@ Review the 3-stage architecture and empirical results of `FLoTriS` and `FLoTriS-
 
 ### Requirements
 - **Inference Server**: Vanilla [`Niko1221/Strata`](https://github.com/Niko1221/Strata) (+ [`alesha-pro/Looped-Qwen3.8-Flash-Next`](https://huggingface.co/alesha-pro/Looped-Qwen3.8-Flash-Next) `ckpt_final.safetensors`) or any OpenAI-compatible server. *(Measured reference: `2× RTX 3090 48 GB`, `IQ3_S`, `--resident-experts`.)*
-- **Client / Proxy**: Python 3.11+, `pytest`, `git` (for `flotris-apex` isolated repo verification); Node.js ≥ 18 optional (for JavaScript/Node `node --test` APEX verification).
+- **Client / Proxy**: Python 3.11+, `git` (for `flotris-apex` isolated repo verification); Node.js ≥ 18 optional (for JavaScript/Node `node --test` APEX verification). Core dependencies (`pytest`, `jsonschema`) are installed automatically.
 
 ### Install & Local Verification
 
@@ -119,10 +145,11 @@ Review the 3-stage architecture and empirical results of `FLoTriS` and `FLoTriS-
 git clone https://github.com/Burntgogi/FLoTriS.git
 cd FLoTriS
 pip install -e .
-python -m pytest -q
+python -m pytest -q          # core suite; torch / numpy / hypothesis suites skip cleanly
+pip install -e ".[dev]"      # optional: property-based suites (hypothesis, numpy)
 ```
 
-After installation, `flotris-proxy`, `flotris-apex`, and `flotris-bench` are available directly on your PATH.
+Optional extras: `.[dev]` (`hypothesis`, `numpy`), `.[bench]` (`datasets`, `numpy`, `sympy`), `.[train]` (`torch`, `numpy`). After installation, `flotris-proxy`, `flotris-apex`, and `flotris-bench` are available on your PATH. CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs a clean `pip install -e . && python -m pytest -q` on Ubuntu and Windows.
 
 ### Run the FLoTriS Shift Proxy (`127.0.0.1:18091 -> 18081`)
 
@@ -139,6 +166,8 @@ flotris-proxy \
 ```
 
 - `--omit-super-scale` is recommended in front of vanilla `Niko1221/Strata` or generic OpenAI-compatible servers (omit only if your server loads a custom `super_adapter` patch).
+- `--backend-family auto` (default) only keeps loop fields for model ids that explicitly name Qwen 3.8 / Flash-Next / Looped. Behind an alias, pass `--backend-family qwen38_looped`.
+- **APEX HTTP API (off by default)**: add `--enable-apex-http` and set `FLOTRIS_APEX_TOKEN` (or `--apex-auth-token-env NAME`). Without a token the proxy generates one and prints it to stderr only. The endpoints execute repository test commands, so keep the proxy on loopback.
 - **Optional Add-On (Korean Output Hygiene)**: Hanja-character blocking for Korean responses on Qwen 3.8 Flash-Next is maintained independently at [`Burntgogi/qwen38-fn-ko-output`](https://github.com/Burntgogi/qwen38-fn-ko-output).
 - See [RUNBOOK.md](RUNBOOK.md) for deployment and rollback details.
 
@@ -154,7 +183,7 @@ flotris-proxy \
 | **Stage 3** `FLoTriS-APEX` Git CLI | `flotris-apex --repo . --issue "..." --test-cmd "pytest -q" --candidate A=a.diff --candidate B=b.diff` | Isolated checkout + independent counterexamples + Differential + Pareto CEGIS (`0` repo mutation unless `--apply`) |
 | **Stage 3** `FLoTriS-APEX` on a JS/Node repo | `flotris-apex --repo . --issue "..." --test-cmd "node --test" --candidate A=a.diff --candidate B=b.diff` | `LanguageAdapter` auto-detects `javascript` from the test command / touched files (override with `--language`) |
 | **Stage 3** `FLoTriS-APEX` on a non-looped backend | `flotris-apex ... --model qwen4-35b-a3b --backend-family auto` | `BackendCapabilities` infers `qwen4_moe` and strips `loop_passes` / `super_scale` / `loop_cd_omega` |
-| **Stage 3** `FLoTriS-APEX` HTTP API | `POST http://127.0.0.1:18091/fn-proxy/apex-repo-verify` | Live read-only isolated verification endpoint for IDE / agent harnesses |
+| **Stage 3** `FLoTriS-APEX` HTTP API | `flotris-proxy --enable-apex-http`, then `POST /fn-proxy/apex-repo-verify` with `Authorization: Bearer $FLOTRIS_APEX_TOKEN` and `Content-Type: application/json` | Read-only isolated verification endpoint for IDE / agent harnesses (`403` when disabled, `401` without token, `415` non-JSON, `403` with browser `Origin`) |
 | Proxy stats & telemetry | `GET http://127.0.0.1:18091/fn-proxy/stats` | Plain vs. agent counts, adaptive error boosts, APEX invocation stats |
 
 ---
@@ -167,7 +196,9 @@ flotris-proxy \
 
 > Full tables, misapplied ablation controls, and the 4 empirical design laws are summarized in [outputs/benchmark-plain.md](outputs/benchmark-plain.md).
 
-### 1. Clean Single-Run Multi-File 16 Tasks (`IQ3_S`, External `pytest`, `0%` Hidden Leakage)
+### 1. Historical · Clean Single-Run Multi-File 16 Tasks (looped `Qwen 3.8 IQ3_S`, External `pytest`, `0%` Hidden Leakage)
+
+> **Historical local measurement.** The raw per-item `.jsonl` logs for this section are not bundled in the repository.
 
 | Configuration | All 16 Tasks | Hard10 (10) | Unseen6 OOD (6) | Notes |
 | --- | ---: | ---: | ---: | --- |
@@ -179,10 +210,12 @@ flotris-proxy \
 
 - **Cumulative Selection Accuracy**: Across 36 task evaluations, **cumulative oracle capture `26/26 (100.0%)`** and **`0` reversals** vs. `A_base` (up to `14/16 = 87.5%`, `unseen6 6/6` with follow-up defect-fix verification).
 - **CEGIS Self-Repair Verified**: Repaired failing patches into hidden-passing solutions on `dijkstra_k_shortest` (2 independent reproductions) and `cron_dst_planner`.
-- **Live Git PR & Guardrails**: Across 5 realistic Git PR repositories (all candidates pass public tests; hidden tests withheld), `FLoTriS-APEX` achieved `4/4 (100%)` oracle capture on clean-candidate repos and self-repaired the 5th all-buggy repo (`repo5_cegis_both_buggy`) via **Unanimous-Failure Pareto CEGIS Rescue** (`20/23 → 23/23`, `+3`, `42.58s`) for **`5/5 (100%)` hidden pass & `5/5` zero repo mutation**. Quality guards: `3-Probe 3/3` (Korean/Math/Vision), `direct8 6/8` (`0%` regression), local `pytest 133 passed` at that post-beta milestone (`130` at `v0.1.0-beta.1`; `362 passed` at `v0.2.0`).
+- **Live Git PR & Guardrails**: Across 5 realistic Git PR repositories (all candidates pass public tests; hidden tests withheld), `FLoTriS-APEX` achieved `4/4 (100%)` oracle capture on clean-candidate repos and self-repaired the 5th all-buggy repo (`repo5_cegis_both_buggy`) via **Unanimous-Failure Pareto CEGIS Rescue** (`20/23 → 23/23`, `+3`, `42.58s`) for **`5/5 (100%)` hidden pass & `5/5` zero repo mutation**. Quality guards: `3-Probe 3/3` (Korean/Math/Vision), `direct8 6/8` (`0%` regression), local `pytest 133 passed` at that post-beta milestone (`130` at `v0.1.0-beta.1`; `362 passed` at `v0.2.0`; `533 passed` dev / `439 passed, 9 skipped` clean Python 3.11 at `v0.2.0-beta.1`). These `5/5` PR results are also a historical local measurement without bundled raw logs.
 - **Confirmed Limits**: `sliding_quantile_heap` and `rational_rref_solver` failed hidden tests across all 3 candidates (`oracle=0`) in the clean single run (3-bit `IQ3_S` ceiling). Full 3-candidate `FLoTriS-APEX` averages ~5 minutes (`315–337s`) on a single slot and is intended for async bug/PR verification.
 
-### 2. Official Upstream Benchmarks (`IQ3_S`, Protocol: [docs/UPSTREAM_BENCHMARK_PLAN.md](docs/UPSTREAM_BENCHMARK_PLAN.md))
+### 2. Official Upstream Benchmarks (looped `Qwen 3.8 IQ3_S`, Protocol: [docs/UPSTREAM_BENCHMARK_PLAN.md](docs/UPSTREAM_BENCHMARK_PLAN.md))
+
+> **Historical local measurements.** The per-item `.jsonl` logs behind Phase 1/2A (`AIME 2025`, `HumanEval+`) and the Phase 2B tables are not bundled; only the `stratified40` special-judge re-grade is committed ([`outputs/stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json)).
 
 #### Phase 1 & 2A Completed — Active FLoTriS Production Routes (`2× RTX 3090`, `:18091`, 1,074 Runs)
 
@@ -218,7 +251,7 @@ flotris-proxy \
 | **`FLoTriS-APEX`** | `--loop-passes 2` (reuses `T2/T3_cd/C_div`) | **`34/40 (85.0%)`** | **`36/40 (90.0%)`** (also `36/40` with anti-hardcoding gate) | `259.4` add'l (`10,376` add'l / **`970,480` E2E**) | `91.5` | `113.4s` add'l (**`11,837.1s` E2E**) | **`34/34 (100%)` pool oracle · `+1/-0` vs `T2` (`arc194_d`) · `+3/-0` vs `C_div` · tied `T1` (`+0/-0`)** |
 
 > **Audit Disclosures (`stratified40`)**:
-> 1. **Special-Judge False Negatives & Offline Re-Grade**: All 6 common misses are `atcoder/hard`; two (`arc191_c`, `abc396_e`) allow multiple valid outputs and were false negatives under exact-string grading (`34/40` remains the reproducible score under that grader). The offline re-grade ([`outputs/stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json)) re-executes only these 2 problems with a problem-specific checker on all public + private tests (`abc396_e` 43 tests, `arc191_c` 2 tests, `6.0s` per test, no early stop); the other 38 verdicts are kept as recorded. The checker accepts every official expected output (`43/43`, `2/2`), the manifest item-id hash is verified, the original JSONL is unmodified, and no LLM calls are made. Every arm flips both problems (`+2`): `T1 34→36/40 [90.0%]`, `T2 33→35/40 [87.5%]`, `T3_cd 32→34/40 [85.0%]`, `C_div 31→33/40 [82.5%]`, `APEX 34→36/40 [90.0%]`. The relative picture is unchanged: `APEX` still ties `T1`. **`arc191_c` is NOT counted as a CEGIS rescue**: original `T2` already printed the valid formula `(N+1, N²)`, while the promoted `A_base_cegis` hardcoded the public examples. The `v0.2.0` anti-hardcoding gate flags it as a `lookup_table` (`rejected_hardcoding_overfit`, 4-entry literal table at `solution.py:12`); under the gate APEX keeps anchor `A_base` (`public_tie_retained_anchor`), which also passes the special judge, so APEX remains `36/40`. Because `arc191_c` has only 2 dataset tests, the hardcoded patch also passes the checker; the static gate, not the test outcome, is what catches it.
+> 1. **Special-Judge False Negatives & Offline Re-Grade**: All 6 common misses are `atcoder/hard`; two (`arc191_c`, `abc396_e`) allow multiple valid outputs and were false negatives under exact-string grading (`34/40` remains the reproducible score under that grader). The offline re-grade ([`outputs/stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json)) re-executes only these 2 problems with a problem-specific checker on all public + private tests (`abc396_e` 43 tests, `arc191_c` 2 tests, `6.0s` per test, no early stop); the other 38 verdicts are kept as recorded. The checker accepts every official expected output (`43/43`, `2/2`), the manifest item-id hash is verified, the original JSONL is unmodified, and no LLM calls are made. Every arm flips both problems (`+2`): `T1 34→36/40 [90.0%]`, `T2 33→35/40 [87.5%]`, `T3_cd 32→34/40 [85.0%]`, `C_div 31→33/40 [82.5%]`, `APEX 34→36/40 [90.0%]`. The relative picture is unchanged: `APEX` still ties `T1`. **`arc191_c` is NOT counted as a CEGIS rescue**: original `T2` already printed the valid formula `(N+1, N²)`, while the promoted `A_base_cegis` hardcoded the public examples. The anti-hardcoding gate (added in `v0.2.0`) flags it as a `lookup_table` (`rejected_hardcoding_overfit`, 4-entry literal table at `solution.py:12`); under the gate APEX keeps anchor `A_base` (`public_tie_retained_anchor`), which also passes the special judge, so APEX remains `36/40`. Because `arc191_c` has only 2 dataset tests, the hardcoded patch also passes the checker; the static gate, not the test outcome, is what catches it.
 > 2. **Full Cost vs. Incremental Cost**: `apex`'s `113.4s / 10,376 tok` covers incremental verification calls only (reusing `T2 + T3_cd + C_div` candidates); full end-to-end cost including all 3 candidate generations is **`11,837.1s / 970,480 tok`** vs. `T1`'s `2,612.2s / 401,105 tok` (sum of model call times). On 1-shot competitive programming where `T1` already hits `0` length caps, `FLoTriS-APEX` recovers candidate errors (`+1` vs `T2`, `0` reversals) but ties `T1` at much higher total compute.
 > 3. **\*`T3_cd` Omega Log Note**: Requests passed `loop_cd_omega=0.15`; engine load logs showed default `0.000` and did not emit per-request kernel omega confirmation.
 
@@ -285,13 +318,14 @@ flotris-proxy \
 | `A_base` + Auto-Salvage | `10/16 (62.5%)` | `8/10 (80.0%)` | `2/6 (33.3%)` | `+4` rescued from turn-cap unsubmitted workspaces |
 | **Stage 3 `FLoTriS-APEX` Final** | **`10/16 (62.5%)`** | **`8/10 (80.0%)`** | **`2/6 (33.3%)`** | **`+25.0 pp` (`1.67×`) vs. strict baseline · `hard10 2.0×` · `0` reversals · `10/11 (90.9%)` oracle · mean `260.9s`** |
 
-- **Honest Attribution Disclosure**: All `+4` net wins over the strict baseline (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`) came from **Auto-Salvage** recovering valid, public-passing workspaces when the agent hit the turn cap without calling `finish()`. On top of `A_base + Auto-Salvage (10/16)`, multi-candidate selection + CEGIS added **`+0`** (0 reversals; `1` oracle miss on `exact_poly_gcd` where `B_analytical` passed hidden tests while `A_base` and `C_diverse` tied higher on generated spec tests). Notably, this 35B `IQ3_XXS` model on 16 GB VRAM solved `sliding_quantile_heap` (`A_base`), a task that previously failed `0/3` on 125B `Qwen 3.8 IQ3_S`, matching 125B `hard10` at `8/10 (80.0%)` while trailing on `unseen6` OOD (`2/6` vs. `4/6`).
+- **Honest Attribution Disclosure**: All `+4` net wins over the strict baseline (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`) came from **Auto-Salvage** recovering valid, public-passing workspaces when the agent hit the turn cap without calling `finish()`. On top of `A_base + Auto-Salvage (10/16)`, multi-candidate selection + CEGIS added **`+0`** (0 reversals; `1` oracle miss on `exact_poly_gcd`).
+- **`exact_poly_gcd` correction (3-way tie bug, fixed in `v0.2.0-beta.1`)**: all 3 candidates tied at `20/20` on the valid generated spec tests. The differential tie-breaker then compared only `tied[:2]`: `A_base` and `C_diverse` each received `+6` from the differential tests (`26` each), while `B_analytical`, the only candidate that passed the hidden tests, was excluded from differential evaluation and stayed at `20`. The anchor `A_base` was kept and failed the hidden tests. `v0.2.0-beta.1` evaluates every tied candidate on the same differential suite. This run has not been repeated with the fix, so the `10/16` result above is unchanged. Notably, this 35B `IQ3_XXS` model on 16 GB VRAM solved `sliding_quantile_heap` (`A_base`), a task that previously failed `0/3` on 125B `Qwen 3.8 IQ3_S`, matching 125B `hard10` at `8/10 (80.0%)` while trailing on `unseen6` OOD (`2/6` vs. `4/6`).
 
 ---
 
 ## Contributing
 
-**FLoTriS** is currently at `v0.2.0` (see [CHANGELOG.md](CHANGELOG.md)). Real-world benchmark reports, bug reports, and pull requests are welcome.
+**FLoTriS** is currently at `v0.2.0-beta.1` (`0.2.0b1`, see [CHANGELOG.md](CHANGELOG.md)). Real-world benchmark reports, bug reports, and pull requests are welcome.
 
 ### Priority Areas
 1. **Cross-Hardware & Quantization Reports**: Throughput, accuracy, and memory measurements on `UD-Q4_K_XL`, `IQ2_XS`, or single-GPU setups (`RTX 4090/5090`, `RTX PRO 6000`, `A100/H100/H200`).
@@ -301,7 +335,8 @@ flotris-proxy \
 
 ### PR & Issue Guidelines
 - **Core Invariants**: Changes must preserve (1) `0%` degradation on Stage 1 default `T=1`, (2) isolated `FLoTriS-APEX` execution (`0` source repo mutation, `0%` hidden-test leakage), and (3) Strict Pareto CEGIS (`0` regressions).
-- **Tests Required**: Run `python -m pytest -q` before opening a PR and add unit tests for new routing or repair rules.
+- **Tests Required**: Run `python -m pytest -q` (and `pip install -e ".[dev]"` for the property suites) before opening a PR and add unit tests for new routing or repair rules.
+- **Security**: The APEX HTTP endpoints execute repository code. Changes to them must keep the controls in [RUNBOOK.md](RUNBOOK.md#3-security-model) and their negative tests in `tests/test_beta_hardening.py`.
 - **License**: All contributions are licensed under this repository's [Apache License 2.0](LICENSE).
 
 ---

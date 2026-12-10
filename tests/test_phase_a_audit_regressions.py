@@ -146,9 +146,12 @@ def test_p1_5_omit_loop_passes_enforced_for_auto_family_unknown_alias():
         caps = _apex_backend_kwargs(payload, omit, "local-alias")["backend_caps"]
         assert caps is not None and caps.supports_loop_passes is False and caps.supports_loop_cd_omega is False
         assert caps.default_verify_passes is None and caps.max_loop_passes == 1
-    # Without the policy the unknown alias keeps the legacy looped default (unchanged behaviour).
-    caps_legacy = _apex_backend_kwargs({"backend_family": "auto"}, ProxyPolicyConfig(), "local-alias")["backend_caps"]
-    assert caps_legacy.supports_loop_passes is True
+    # Without the policy an unknown alias now defaults to the SAFE `openai_generic` family
+    # (v0.2.0-beta.1); an explicit `qwen38_looped` family still enables loop fields.
+    caps_unknown = _apex_backend_kwargs({"backend_family": "auto"}, ProxyPolicyConfig(), "local-alias")["backend_caps"]
+    assert caps_unknown.model_family == "openai_generic" and caps_unknown.supports_loop_passes is False
+    caps_forced = _apex_backend_kwargs({"backend_family": "qwen38_looped"}, ProxyPolicyConfig(), "local-alias")["backend_caps"]
+    assert caps_forced.supports_loop_passes is True
     with pytest.raises(ValueError):
         _apex_backend_kwargs({"backend_family": "not-a-family"}, omit, "local-alias")
 
@@ -196,7 +199,9 @@ def test_p1_5_live_apex_repo_endpoint_never_leaks_loop_passes_with_omit_policy(t
     repo = _sample_repo(tmp_path)
     _TestGenUpstream.seen = []
     up = _serve(_TestGenUpstream)
-    state = ProxyState(f"http://127.0.0.1:{up.server_address[1]}", "", ProxyPolicyConfig(omit_loop_passes=True))
+    state = ProxyState(f"http://127.0.0.1:{up.server_address[1]}", "",
+                       ProxyPolicyConfig(omit_loop_passes=True, enable_apex_http=True,
+                                         apex_auth_token="test-apex-token"))
     px = _serve(make_handler(state))
     try:
         payload = {
@@ -209,7 +214,8 @@ def test_p1_5_live_apex_repo_endpoint_never_leaks_loop_passes_with_omit_policy(t
             "enable_differential": False, "enable_cegis": False,
         }
         req = urllib.request.Request(f"http://127.0.0.1:{px.server_address[1]}/fn-proxy/apex-repo-verify",
-                                     data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+                                     data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json", "Authorization": "Bearer test-apex-token"})
         with urllib.request.urlopen(req, timeout=60) as r:
             resp = json.loads(r.read())
         assert resp["chosen_public_ok"] is True
@@ -219,7 +225,8 @@ def test_p1_5_live_apex_repo_endpoint_never_leaks_loop_passes_with_omit_policy(t
         # Unknown family -> clean 400, never a silent looped default.
         bad = dict(payload, backend_family="bogus")
         req2 = urllib.request.Request(f"http://127.0.0.1:{px.server_address[1]}/fn-proxy/apex-repo-verify",
-                                      data=json.dumps(bad).encode(), headers={"Content-Type": "application/json"})
+                                      data=json.dumps(bad).encode(),
+                                      headers={"Content-Type": "application/json", "Authorization": "Bearer test-apex-token"})
         with pytest.raises(urllib.error.HTTPError) as ei:
             urllib.request.urlopen(req2, timeout=30)
         assert ei.value.code == 400

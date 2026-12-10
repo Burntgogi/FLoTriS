@@ -379,7 +379,8 @@ def test_p1_3_cegis_json_with_prose_braces_before_and_after():
 def _mini_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "mini"
     (repo / "src").mkdir(parents=True)
-    (repo / "src" / "m.py").write_text("V = 0\n", encoding="utf-8")
+    # newline="\n": LF fixture on every OS (repo_apex preserves an existing file's CRLF endings).
+    (repo / "src" / "m.py").write_text("V = 0\n", encoding="utf-8", newline="\n")
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     return repo
 
@@ -493,7 +494,7 @@ def test_p1_5_cli_out_writes_atomically(tmp_path: Path):
 def _post_proxy(port: int, payload: dict) -> tuple[int, dict]:
     req = urllib.request.Request(f"http://127.0.0.1:{port}/fn-proxy/apex-repo-verify",
                                  data=json.dumps(payload).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+                                 headers={"Content-Type": "application/json", "Authorization": "Bearer test-apex-token"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status, json.loads(r.read().decode("utf-8"))
@@ -511,7 +512,7 @@ def test_p2_1_proxy_forwards_language_and_exposes_adapter_fields(tmp_path: Path,
 
     monkeypatch.setattr(ra, "verify_repo_candidates", spy)
     repo = _mini_repo(tmp_path)
-    state = ProxyState("http://127.0.0.1:9", "", ProxyPolicyConfig())
+    state = ProxyState("http://127.0.0.1:9", "", ProxyPolicyConfig(enable_apex_http=True, apex_auth_token="test-apex-token"))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()

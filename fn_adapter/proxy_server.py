@@ -10,18 +10,38 @@ Features:
   - Explicit agent profiles can use configured reasoning defaults.
   - Optional JSONL trace logging for offline failure-replay audit and bundle creation.
   - Exposes GET /health and GET /fn-proxy/stats for live telemetry.
+  - Upstream outages return clean JSON HTTP 502 (unreachable) / 504 (timeout) instead of dropping
+    the client connection.
+
+Security model of the APEX HTTP endpoints (`/fn-proxy/apex-verify`, `/fn-proxy/apex-repo-verify`):
+these run repository test commands and generated tests (code execution), so they are DISABLED by
+default and answer HTTP 403. With `--enable-apex-http` every request must pass ALL of:
+  1. no browser `Origin` header (HTTP 403) -- blocks cross-origin browser CSRF;
+  2. `Authorization: Bearer <token>` compared with `hmac.compare_digest` (HTTP 401), where the token
+     comes from `--apex-auth-token-env` (default `FLOTRIS_APEX_TOKEN`) or is generated at startup with
+     `secrets.token_urlsafe(32)` and printed only to stderr;
+  3. `Content-Type: application/json` (HTTP 415) -- blocks CORS "simple" `text/plain` requests.
+All three checks (and the `APEX_MAX_REQUEST_BYTES` body cap, HTTP 413) run BEFORE the request body is
+read; a rejected request closes the connection. Upstream LLM failures during verification return JSON
+HTTP 502 (504 on timeout) and malformed payload shapes / invalid file paths return JSON HTTP 400.
+`test_cmd` is executed without a shell and with an allowlisted environment (see `repo_apex`).
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
+import http.client
 import http.server
 import json
 import os
 import secrets
+import socket
+import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from collections import OrderedDict
@@ -39,6 +59,35 @@ RAW_TTL_SECONDS = 300
 RAW_MAX_BYTES = 16 << 20
 RAW_MAX_REQUEST_BYTES = 2 << 20
 RAW_MAX_REQUESTS = 256
+
+APEX_HTTP_PATHS = frozenset({"/fn-proxy/apex-verify", "/fn-proxy/apex-repo-verify"})
+APEX_HTTP_DISABLED_ERROR = (
+    "APEX HTTP verification endpoints are disabled by default; start proxy with --enable-apex-http"
+)
+DEFAULT_APEX_TOKEN_ENV = "FLOTRIS_APEX_TOKEN"
+APEX_MAX_REQUEST_BYTES = 16 << 20  # 16 MiB cap on APEX request bodies (HTTP 413 beyond it)
+UPSTREAM_TIMEOUT_S = 600.0
+
+
+def _is_timeout_error(exc: BaseException) -> bool:
+    """True when an upstream failure is a timeout (-> 504) rather than unreachable (-> 502)."""
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    reason = getattr(exc, "reason", None)
+    return isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason or exc).lower()
+
+
+def _upstream_error_payload(exc: BaseException) -> tuple[int, bytes]:
+    timeout = _is_timeout_error(exc)
+    code = 504 if timeout else 502
+    body = json.dumps({
+        "error": {
+            "type": "upstream_timeout" if timeout else "upstream_unreachable",
+            "message": ("upstream timed out" if timeout else "upstream unreachable") + f": {exc}",
+            "code": code,
+        }
+    }).encode("utf-8")
+    return code, body
 
 
 def _sse_frames(stream):
@@ -163,6 +212,15 @@ class ProxyState:
         self.api_key = api_key
         self.policy = policy
         self.trace_log = trace_log
+        # APEX HTTP auth: an enabled endpoint is NEVER unauthenticated. Without a configured token a
+        # random one is generated here (exposed only via this attribute / the stderr startup log).
+        self.apex_auth_token = ""
+        self.apex_auth_token_generated = False
+        if policy.enable_apex_http:
+            self.apex_auth_token = (policy.apex_auth_token or "").strip()
+            if not self.apex_auth_token:
+                self.apex_auth_token = secrets.token_urlsafe(32)
+                self.apex_auth_token_generated = True
         self.raw_requests = OrderedDict()
         self.raw_bytes = 0
         self.lock = threading.Lock()
@@ -238,10 +296,19 @@ def make_handler(state: ProxyState):
         def log_message(self, fmt: str, *args: Any) -> None:
             pass
 
-        def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
+        def _send_json(
+            self, code: int, payload: Dict[str, Any], *, close: bool = False,
+            extra_headers: Optional[Dict[str, str]] = None,
+        ) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            for hk, hv in (extra_headers or {}).items():
+                self.send_header(hk, hv)
+            if close:
+                # The request body was NOT read: the connection cannot be reused for another request.
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -267,18 +334,25 @@ def make_handler(state: ProxyState):
             try:
                 length = int(str(raw_len).strip())
             except (TypeError, ValueError):
-                self._send_json(400, {"error": "invalid Content-Length"})
+                self._send_json(400, {"error": "invalid Content-Length"}, close=True)
                 return
             if length < 0:
-                self._send_json(400, {"error": "invalid Content-Length"})
+                self._send_json(400, {"error": "invalid Content-Length"}, close=True)
+                return
+            route = urllib.parse.urlsplit(self.path).path
+            if route in APEX_HTTP_PATHS:
+                # Route / Origin / Bearer / Content-Type / size are checked BEFORE the body is read, so
+                # an unauthenticated client cannot make the proxy buffer an arbitrarily large body.
+                if not self._apex_http_authorized():
+                    return
+                if length > APEX_MAX_REQUEST_BYTES:
+                    self._send_json(413, {"error": f"APEX request body exceeds {APEX_MAX_REQUEST_BYTES} bytes"},
+                                    close=True)
+                    return
+                raw_body = self.rfile.read(length) if length > 0 else b""
+                self._dispatch_apex(route, raw_body)
                 return
             raw_body = self.rfile.read(length) if length > 0 else b""
-            if self.path == "/fn-proxy/apex-verify":
-                self._handle_apex_verify(raw_body)
-                return
-            if self.path == "/fn-proxy/apex-repo-verify":
-                self._handle_apex_repo_verify(raw_body)
-                return
             if self.path not in ("/v1/chat/completions", "/chat/completions"):
                 self._forward_raw("POST", raw_body)
                 return
@@ -373,6 +447,61 @@ def make_handler(state: ProxyState):
             self.end_headers()
             self.wfile.write(resp_bytes)
 
+        def _dispatch_apex(self, route: str, raw_body: bytes) -> None:
+            """Run an APEX handler; upstream / payload / local I/O failures become clean JSON errors."""
+            handler = self._handle_apex_verify if route == "/fn-proxy/apex-verify" else self._handle_apex_repo_verify
+            try:
+                handler(raw_body)
+            except (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout, http.client.HTTPException) as exc:
+                code, body = _upstream_error_payload(exc)
+                self._try_send_raw_json(code, body)
+            except (TypeError, KeyError, ValueError, AttributeError) as exc:
+                self._try_send_raw_json(400, json.dumps(
+                    {"error": f"malformed APEX request: {type(exc).__name__}: {exc}"}
+                ).encode("utf-8"))
+            except OSError as exc:
+                self._try_send_raw_json(500, json.dumps(
+                    {"error": f"local I/O error: {type(exc).__name__}: {exc}"}
+                ).encode("utf-8"))
+
+        def _try_send_raw_json(self, code: int, body: bytes) -> None:
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:
+                self.close_connection = True  # client already gone
+
+        def _apex_http_authorized(self) -> bool:
+            """Gate for the code-executing APEX endpoints; sends the rejection and returns False.
+
+            Runs BEFORE the request body is read, so every rejection also closes the connection.
+            """
+            if not state.policy.enable_apex_http:
+                self._send_json(403, {"error": APEX_HTTP_DISABLED_ERROR}, close=True)
+                return False
+            if self.headers.get("Origin") is not None:
+                self._send_json(403, {"error": "cross-origin (browser) requests are not allowed on APEX endpoints"},
+                                close=True)
+                return False
+            expected = state.apex_auth_token
+            auth = (self.headers.get("Authorization") or "").strip()
+            scheme, _, presented = auth.partition(" ")
+            presented = presented.strip()
+            if not expected or scheme.lower() != "bearer" or not presented or not hmac.compare_digest(
+                presented.encode("utf-8"), expected.encode("utf-8")
+            ):
+                self._send_json(401, {"error": "missing or invalid APEX bearer token"}, close=True,
+                                extra_headers={"WWW-Authenticate": 'Bearer realm="flotris-apex"'})
+                return False
+            media_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if media_type != "application/json":
+                self._send_json(415, {"error": "APEX endpoints require Content-Type: application/json"}, close=True)
+                return False
+            return True
+
         def _handle_apex_verify(self, raw_body: bytes) -> None:
             """Live zero-leakage CodeT + Metamorphic + Differential verification endpoint for agent clients."""
             try:
@@ -390,6 +519,7 @@ def make_handler(state: ProxyState):
                 generate_differential_tests_via_http,
                 generate_metamorphic_tests_via_http,
                 generate_spec_tests_via_http,
+                safe_relative_targets,
                 select_best_candidate_apex,
             )
 
@@ -398,8 +528,28 @@ def make_handler(state: ProxyState):
             if not isinstance(base_files, dict) or not isinstance(raw_cands, list) or not raw_cands:
                 self._send_json(400, {"error": "requires non-empty `files` dict and `candidates` list"})
                 return
+            from .repo_apex import validate_rel_path
+
+            try:
+                for rel in base_files:
+                    validate_rel_path(rel)
+                for c in raw_cands:
+                    if isinstance(c, dict):
+                        edits_obj = c.get("edits") or {}
+                        if not isinstance(edits_obj, dict):
+                            raise ValueError("candidate `edits` must be an object of path -> text")
+                        for rel in edits_obj:
+                            validate_rel_path(rel)
+            except ValueError as exc:
+                self._send_json(400, {"error": f"invalid file path: {exc}"})
+                return
             task_files = {str(k): str(v) for k, v in base_files.items()}
             task_files.setdefault(PUBLIC, "")
+            try:
+                safe_relative_targets(task_files)
+            except ValueError as exc:
+                self._send_json(400, {"error": f"invalid file path: {exc}"})
+                return
             task = RealisticTask(
                 task_id=str(payload.get("task_id") or "live_apex"),
                 family="live",
@@ -421,6 +571,16 @@ def make_handler(state: ProxyState):
             ]
             if not cands:
                 self._send_json(400, {"error": "no valid candidate objects"})
+                return
+            names = [c.name for c in cands]
+            if len(set(names)) != len(names):
+                self._send_json(400, {"error": f"duplicate candidate names: {sorted({n for n in names if names.count(n) > 1})}"})
+                return
+            try:
+                for c in cands:
+                    safe_relative_targets({**task_files, **c.edits})
+            except ValueError as exc:
+                self._send_json(400, {"error": f"invalid file path: {exc}"})
                 return
 
             gen_src = payload.get("generated_test_source")
@@ -500,12 +660,22 @@ def make_handler(state: ProxyState):
                 self._send_json(400, {"error": "`language` must be a string when provided"})
                 return
             lang_kw: dict[str, Any] = {"language": raw_lang.strip()} if raw_lang and raw_lang.strip() else {}
+            test_cmd = payload.get("test_cmd") or "pytest -q"
+            if not (isinstance(test_cmd, str) or (
+                isinstance(test_cmd, list) and test_cmd and all(isinstance(a, str) for a in test_cmd)
+            )):
+                self._send_json(400, {"error": "`test_cmd` must be a string or a non-empty list of strings"})
+                return
+            raw_ctx = payload.get("context_files")
+            if raw_ctx is not None and not (isinstance(raw_ctx, list) and all(isinstance(x, str) for x in raw_ctx)):
+                self._send_json(400, {"error": "`context_files` must be a list of strings when provided"})
+                return
             try:
                 res = verify_repo_candidates(
                     repo_dir,
                     str(payload.get("issue") or ""),
                     cands,
-                    test_cmd=payload.get("test_cmd") or "pytest -q",
+                    test_cmd=test_cmd,
                     context_files=list(payload.get("context_files") or ()),
                     base_url=state.upstream_url,
                     model=repo_model,
@@ -572,10 +742,15 @@ def make_handler(state: ProxyState):
                 headers["Authorization"] = auth
             req = urllib.request.Request(url, data=body, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=600) as r:
+                with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT_S) as r:
                     return r.status, dict(r.headers.items()), r.read()
             except urllib.error.HTTPError as e:
                 return e.code, dict(e.headers.items()), e.read()
+            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
+                # Upstream down / refused / reset / timed out: answer with JSON 502 / 504 instead of
+                # letting the exception drop the client socket (curl exit 52 "empty reply").
+                code, err = _upstream_error_payload(e)
+                return code, {"Content-Type": "application/json"}, err
 
         def _forward_raw(self, method: str, body: Optional[bytes]) -> None:
             status, headers, data = self._upstream_call(method, body)
@@ -595,9 +770,11 @@ def make_handler(state: ProxyState):
             status = 502
             started = time.monotonic()
             tool_repair = _StreamingToolRepair(schemas) if schemas is not None else None
+            headers_sent = False
             try:
-                with urllib.request.urlopen(req, timeout=600) as r:
+                with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT_S) as r:
                     status = r.status
+                    headers_sent = True
                     content_type = r.headers.get("Content-Type", "text/event-stream")
                     self.send_response(status)
                     self.send_header("Content-Type", content_type)
@@ -621,8 +798,22 @@ def make_handler(state: ProxyState):
                 self.send_header("Content-Length", str(len(err_body)))
                 self.end_headers()
                 self.wfile.write(err_body)
-            except (BrokenPipeError, ConnectionResetError):
-                self.close_connection = True
+            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
+                if headers_sent:
+                    # Mid-stream failure (client went away or upstream dropped): just close.
+                    self.close_connection = True
+                else:
+                    status, err_body = _upstream_error_payload(e)
+                    try:
+                        self.send_response(status)
+                        self.send_header("Content-Type", "application/json")
+                        if scope:
+                            self.send_header(RAW_HEADER, scope)
+                        self.send_header("Content-Length", str(len(err_body)))
+                        self.end_headers()
+                        self.wfile.write(err_body)
+                    except OSError:
+                        self.close_connection = True
             finally:
                 self._record_trace(status, time.monotonic() - started, tel, tool_repair.repaired if tool_repair else 0)
 
@@ -651,6 +842,12 @@ def main() -> None:
     ap.add_argument("--backend-family", default="auto", choices=("auto", "none", *KNOWN_FAMILIES),
                     help="auto: strip loop fields only for model ids of known non-looped families (Qwen 3.8 unchanged)")
     ap.add_argument("--trace-log", type=Path, default=None)
+    ap.add_argument("--enable-apex-http", action="store_true",
+                    help="Enable the code-executing /fn-proxy/apex-verify and /fn-proxy/apex-repo-verify "
+                         "endpoints (disabled by default; requests then need a Bearer token)")
+    ap.add_argument("--apex-auth-token-env", default=DEFAULT_APEX_TOKEN_ENV,
+                    help="Environment variable holding the APEX Bearer token (default: FLOTRIS_APEX_TOKEN). "
+                         "If unset/empty, a random token is generated at startup and printed to stderr.")
     args = ap.parse_args()
 
     cfg = ProxyPolicyConfig(
@@ -668,6 +865,8 @@ def main() -> None:
         emit_super_scale=not args.omit_super_scale,
         backend_family=args.backend_family,
         omit_loop_passes=args.omit_loop_passes,
+        enable_apex_http=args.enable_apex_http,
+        apex_auth_token=os.environ.get(args.apex_auth_token_env, "") if args.enable_apex_http else "",
     )
     state = ProxyState(
         upstream_url=args.upstream,
@@ -677,6 +876,18 @@ def main() -> None:
     )
     srv = http.server.ThreadingHTTPServer((args.host, args.port), make_handler(state))
     print(f"[fn-proxy] Listening on http://{args.host}:{args.port} -> {args.upstream}")
+    if cfg.enable_apex_http:
+        if state.apex_auth_token_generated:
+            print(
+                f"[fn-proxy] APEX HTTP endpoints ENABLED. ${args.apex_auth_token_env} was not set; generated "
+                f"one-time Bearer token: {state.apex_auth_token}",
+                file=sys.stderr, flush=True,
+            )
+        else:
+            print(f"[fn-proxy] APEX HTTP endpoints ENABLED (Bearer token from ${args.apex_auth_token_env}).",
+                  file=sys.stderr, flush=True)
+    else:
+        print("[fn-proxy] APEX HTTP endpoints disabled (use --enable-apex-http to enable).", file=sys.stderr, flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

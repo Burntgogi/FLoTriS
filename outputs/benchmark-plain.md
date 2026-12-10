@@ -1,10 +1,12 @@
 # FLoTriS Empirical Benchmark Summary
 
-> **Target Model & Environment**: `Qwen3.8-Flash-Next (IQ3_S, 3-bit)` · Local `2× RTX 3090 (48 GB)` · `:18091` proxy path · **1,100+ local evaluation runs** (`0%` hidden-test leakage, `0` bytes mutated on source repositories) · Phase C model-agnostic run on `Qwen4-35B-A3B` in §6 · Version `v0.2.0`
+> **Target Model & Environment**: `Qwen3.8-Flash-Next (IQ3_S, 3-bit)` · Local `2× RTX 3090 (48 GB)` · `:18091` proxy path · **1,100+ local evaluation runs** (`0%` hidden-test leakage, `0` bytes mutated on source repositories) · Phase C model-agnostic run on `Qwen4-35B-A3B` in §6 · Version `v0.2.0-beta.1`
+
+> **Status labels (v0.2.0-beta.1)**: Sections 1–5 (Qwen 3.8 Flash-Next `Hard16 12/16`, `AIME 2025 29/30`, `HumanEval+ Think 95.12%`, Git PR `5/5`) are **Historical**: they were measured on earlier commits and their raw logs are not bundled in this repository. §6 (Phase C / C-2) is backed by the bundled JSON artifacts. Multi-candidate selection + CEGIS on top of a single anchor is **Experimental**: it added `+0` net on both Phase C Run 2 and Phase C-2.
 
 ---
 
-## 1. Bottom Line
+## 1. Bottom Line *(Historical unless marked Phase C)*
 
 **FLoTriS** avoids forcing a single inference regime across all workloads. Instead, it routes requests across **Stage 1 (`T=1`) · Stage 2 (vanilla `T=2/3`) · Stage 3 (`FLoTriS-APEX`)**. Under FLoTriS's active production routing:
 - **Multi-File Hard Coding (Stage 3 `FLoTriS-APEX`)**: `18.8% → 75.0%` (**`+56.2 pp`, `4.0×`**); unseen OOD suite `unseen6` **`0.0% → 66.7%`**
@@ -29,7 +31,7 @@
 | **Official AIME 2025** (`30 @ 24k`) | `28/30` (`93.33%`) | **Stage 2 Vanilla `T=2`** | **`29/30` (`96.67%`)** | **`+3.33 pp` (`+2/-1`)** | Thinking tokens **`-14.1%`**, `0` caps |
 | **Official HumanEval+ Think** (`164`) | `154/164` (`93.90%`) | **Stage 2 Vanilla `T=2`** | **`156/164` (`95.12%`)** | **`+1.22 pp` (`+3/-1`)** | Tokens **`-39.2%`**, wall-time **`-8.3%`**, caps `1→0` |
 | **Official HumanEval+ Direct** (`164`) | `155/164` (`94.51%`) | **Stage 1 Fast `T=1`** (`:18091`) | `152/164` (`92.68%`)* | **Maintains `133.8 tok/s`** | `286.7s` (parity with `282.9s` baseline) |
-| **Core Quality & Guardrails** | `3-Probe 3/3`, `direct8 6/8` | Stage 1 + Test Suite | **`362 pytest passed`** (`v0.2.0`; `130` at `v0.1.0-beta.1`) | `0%` regression | `0` source mutations |
+| **Core Quality & Guardrails** | `3-Probe 3/3`, `direct8 6/8` | Stage 1 + Test Suite | **`533 pytest passed`** (`v0.2.0-beta.1` dev; `439 passed, 9 skipped` clean Py 3.11; `362` at `v0.2.0`, `130` at `v0.1.0-beta.1`) | `0%` regression | `0` source mutations |
 
 > \* For `HumanEval+ Direct`, live replay confirmed the 3-item difference (`HumanEval/22` 5/5 byte-identical across direct `:18081` and `:18091`; `HumanEval/116` varying `1024 / 379 tok` even on direct `:18081` back-to-back calls) stems from `--spec 4` speculative decoding / FP16 borderline nondeterminism, not the proxy.
 
@@ -138,7 +140,7 @@
 | `A_base` + Auto-Salvage | `10/16 (62.5%)` | `8/10 (80.0%)` | `2/6 (33.3%)` | `+4` rescued from turn-cap unsubmitted workspaces |
 | **Stage 3 `FLoTriS-APEX` Final** | **`10/16 (62.5%)`** | **`8/10 (80.0%)`** | **`2/6 (33.3%)`** | **`+25.0 pp` (`1.67×`) vs. strict · `hard10 2.0×` · `0` reversals · `10/11 (90.9%)` oracle · `260.9s` mean** |
 
-- **Attribution**: All `+4` gains (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`) came from Auto-Salvage. Over `A_base + Auto-Salvage`, 3-candidate selection + CEGIS added `+0` (`0` reversals; `1` oracle miss on `exact_poly_gcd`). Notably solved `sliding_quantile_heap` (`0/3` on 125B `Qwen 3.8 IQ3_S`).
+- **Attribution**: All `+4` gains (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`) came from Auto-Salvage. Over `A_base + Auto-Salvage`, 3-candidate selection + CEGIS added `+0` (`0` reversals; `1` oracle miss on `exact_poly_gcd`). **Correction (v0.2.0-beta.1)**: on `exact_poly_gcd` all three candidates tied at `20/20` on the valid spec tests; because of a `tied[:2]` bug the differential tie-break only scored `A_base` and `C_diverse` (`+6` each), so `B_analytical`, the only candidate that passes the hidden tests, was excluded from the comparison. The bug is fixed in `0.2.0-beta.1` (all tied candidates are now scored on the merged differential tests); the C-2 numbers above are the unmodified pre-fix run and were not re-measured. Notably solved `sliding_quantile_heap` (`0/3` on 125B `Qwen 3.8 IQ3_S`).
 
 ---
 
@@ -147,4 +149,4 @@
 1. **3-bit Model Ceiling**: On `Hard16`, `sliding_quantile_heap` and `rational_rref_solver` failed hidden tests across all 3 candidates (`oracle=0`) in the clean single run.
 2. **Where Stage 3 `FLoTriS-APEX` Pays Off**: On multi-file repo engineering (`Hard16`: `18.8% → 75.0%`) and Git PRs (`5/5`), multi-candidate verification + CEGIS yields large gains. On 1-shot competitive coding (`LiveCodeBench v6 stratified40`), where `T1` already saturates with `0` length caps, `FLoTriS-APEX` recovers candidate misses (`+1` vs `T2`, `0` reversals) but ties `T1` (`34/40` exact-string, `36/40` special-judge) at `~4.5×` total call time. On the Phase C 10-repo suite with a stronger 8-bit model, APEX adds `+0` when the anchor already passes everything (Run 2).
 3. **Phase 2 Closed (`GPQA-Diamond` Deferred)**: Phase 2 evaluation is formally closed with all audit disclosures recorded above. `GPQA-Diamond` remains unmeasured pending gated dataset access.
-4. **Language Scope (`v0.2.0`)**: Live multi-language verification covers Python and JavaScript/Node only; Go/Rust adapters are unit-tested but not verified in a live run.
+4. **Language Scope (`v0.2.0-beta.1`)**: Live multi-language verification covers Python and JavaScript/Node only; Go/Rust adapters are unit-tested but not verified in a live run.

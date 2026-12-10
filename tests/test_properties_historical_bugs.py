@@ -12,6 +12,12 @@ Commit coverage:
 
 from __future__ import annotations
 
+import pytest
+
+pytest.importorskip("hypothesis", reason="optional dependency `hypothesis` not installed (pip install 'flotris[dev]')")
+pytestmark = [pytest.mark.optional_hypothesis]
+
+
 import base64
 import json
 import math
