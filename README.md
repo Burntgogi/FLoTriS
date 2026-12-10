@@ -273,6 +273,20 @@ flotris-proxy \
   - `0` repo-level errors in either run (`30` + `63` LLM calls, all returning completions). One call per run hit the token limit (`truncated_calls: 1`). Run 2 has no fixture-defined expected choice, so `matched_expected_choice` does not apply there.
   - **Language scope**: Live execution is verified on Python and JavaScript/Node only. The Go/Rust adapters have unit-tested splitters/classifiers and fail-closed toolchain checks (a missing `go`/`cargo` is reported as `toolchain unavailable`, never as a pass), but have not been verified in a live run.
 
+#### Phase C-2 · Ultra-Low-Bit Consumer 16 GB GPU `Hard16` Multi-File Eval (`Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, Commit [`df02dff`](https://github.com/Burntgogi/FLoTriS/commit/df02dff))
+
+> **Environment**: `Qwen4-35B-A3B GSQ-RCO-IQ3_XXS` (3-bit XXS) · `Strata 0.1.77 · DFlash2 · no --loop-adapter` · `RTX 3070 Ti 8 GB + RTX 3070 8 GB` (`16 GB VRAM` total) · `backend_family: qwen4_moe` (non-looped 3-candidate diversity: `A_base temp=0.0`, `B_analytical temp=0.35`, `C_diverse temp=0.65`). **Raw artifact**: [`outputs/qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json).
+
+| Configuration | All 16 Tasks (`Hard16`) | `hard10` (10) | `unseen6` OOD (6) | Notes |
+| --- | ---: | ---: | ---: | --- |
+| `A_base` strict solo *(no Auto-Salvage)* | `6/16 (37.5%)` | `4/10 (40.0%)` | `2/6 (33.3%)` | Strict submitted-only baseline |
+| `C_diverse` strict solo *(no Auto-Salvage)* | `5/16 (31.2%)` | `5/10 (50.0%)` | `0/6 (0.0%)` | Temperature `0.65` branch |
+| `B_analytical` + Auto-Salvage | `7/16 (43.8%)` | `6/10 (60.0%)` | `1/6 (16.7%)` | Temperature `0.35` branch |
+| `A_base` + Auto-Salvage | `10/16 (62.5%)` | `8/10 (80.0%)` | `2/6 (33.3%)` | `+4` rescued from turn-cap unsubmitted workspaces |
+| **Stage 3 `FLoTriS-APEX` Final** | **`10/16 (62.5%)`** | **`8/10 (80.0%)`** | **`2/6 (33.3%)`** | **`+25.0 pp` (`1.67×`) vs. strict baseline · `hard10 2.0×` · `0` reversals · `10/11 (90.9%)` oracle · mean `260.9s`** |
+
+- **Honest Attribution Disclosure**: All `+4` net wins over the strict baseline (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`) came from **Auto-Salvage** recovering valid, public-passing workspaces when the agent hit the turn cap without calling `finish()`. On top of `A_base + Auto-Salvage (10/16)`, multi-candidate selection + CEGIS added **`+0`** (0 reversals; `1` oracle miss on `exact_poly_gcd` where `B_analytical` passed hidden tests while `A_base` and `C_diverse` tied higher on generated spec tests). Notably, this 35B `IQ3_XXS` model on 16 GB VRAM solved `sliding_quantile_heap` (`A_base`), a task that previously failed `0/3` on 125B `Qwen 3.8 IQ3_S`, matching 125B `hard10` at `8/10 (80.0%)` while trailing on `unseen6` OOD (`2/6` vs. `4/6`).
+
 ---
 
 ## Contributing

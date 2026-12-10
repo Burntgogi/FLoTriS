@@ -271,6 +271,20 @@ flotris-proxy \
   - 두 실행 모두 저장소 단위 오류 `0`건(LLM 호출 `30` + `63`회, 모두 응답 반환). 실행마다 1회 호출이 토큰 한도에 도달했다(`truncated_calls: 1`). Run 2에는 픽스처 기대 선택이 없으므로 `matched_expected_choice`는 해당하지 않는다.
   - **언어 범위**: 라이브 실행 검증은 Python과 JavaScript/Node에 한정된다. Go/Rust 어댑터는 분할기·분류기 단위 테스트와 fail-closed 툴체인 점검(`go`/`cargo` 부재 시 통과가 아닌 `toolchain unavailable`로 보고)을 갖췄지만 라이브 실행 검증은 하지 않았다.
 
+#### Phase C-2 · 소비자 16 GB GPU 초저비트 `Hard16` 멀티파일 실측 (`Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, 커밋 [`df02dff`](https://github.com/Burntgogi/FLoTriS/commit/df02dff))
+
+> **환경**: `Qwen4-35B-A3B GSQ-RCO-IQ3_XXS` (3비트 XXS) · `Strata 0.1.77 · DFlash2 · --loop-adapter 없음` · `RTX 3070 Ti 8 GB + RTX 3070 8 GB` (총 `16 GB VRAM`) · `backend_family: qwen4_moe` (비루프 3후보 다양성: `A_base temp=0.0`, `B_analytical temp=0.35`, `C_diverse temp=0.65`). **원자료**: [`outputs/qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json).
+
+| 구성 | 전체 16과제 (`Hard16`) | `hard10` (10) | `unseen6` OOD (6) | 비고 |
+| --- | ---: | ---: | ---: | --- |
+| `A_base` 순정 단독 *(Auto-Salvage 제외)* | `6/16 (37.5%)` | `4/10 (40.0%)` | `2/6 (33.3%)` | `finish()` 제출 기준선 |
+| `C_diverse` 순정 단독 *(Auto-Salvage 제외)* | `5/16 (31.2%)` | `5/10 (50.0%)` | `0/6 (0.0%)` | `temp=0.65` 분기 |
+| `B_analytical` + Auto-Salvage | `7/16 (43.8%)` | `6/10 (60.0%)` | `1/6 (16.7%)` | `temp=0.35` 분기 |
+| `A_base` + Auto-Salvage | `10/16 (62.5%)` | `8/10 (80.0%)` | `2/6 (33.3%)` | 턴 초과 미제출 워크스페이스 `+4` 구제 |
+| **3단 `FLoTriS-APEX` 최종** | **`10/16 (62.5%)`** | **`8/10 (80.0%)`** | **`2/6 (33.3%)`** | **순정 대비 `+25.0 pp` (`1.67×`) · `hard10 2.0×` · 역전 `0` · 오라클 `10/11 (90.9%)` · 평균 `260.9s`** |
+
+- **정직한 요인 분해 공시**: 순정 기준선(`6/16`) 대비 `+4` 순증(`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`)은 전량 **Auto-Salvage**(턴 한도 도달 시 공개 통과 워크스페이스 자동 구제) 기여다. `A_base + Auto-Salvage (10/16)` 위에 3후보 선택·CEGIS가 더한 순증은 **`+0`**이었다(역전 `0`건; `exact_poly_gcd` 1건에서 `B_analytical`이 히든 정답이었으나 생성 테스트 동점/점수차로 `A_base` 선택). 주목할 점으로 16 GB VRAM의 35B `IQ3_XXS`가 기존 48 GB 125B `Qwen 3.8 IQ3_S`에서 `0/3` 실패했던 `sliding_quantile_heap`을 통과하며 `hard10`을 `8/10 (80.0%)` 동률로 맞췄고, `unseen6` OOD는 125B(`4/6`) 대비 `2/6`이었다.
+
 ---
 
 ## 기여 안내

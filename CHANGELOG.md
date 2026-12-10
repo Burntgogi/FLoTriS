@@ -51,6 +51,9 @@ All notable changes to **FLoTriS** are documented here. Every benchmark number b
   | Run 2 · `--generate-candidates` | `10/10` | `10/10` | **`10/10`** | `0` | `10/10` | `378.83s` | `63` / `144,053` |
 
   Run 1: all 4 repos where every candidate failed were rescued by Unanimous-Failure Pareto CEGIS (`+3`, `+7`, `+11`, `+3`), and one repair that failed public tests was rejected (`rejected_public_failed`). Run 2: `+0` net gain, because the 8-bit model already solves all 10 compact repos alone. It shows zero regressions (`0` reversals over 8 differential tie-breaks) and protocol compatibility on a non-looped backend.
+- **Phase C-2 · 16 GB consumer GPU `Hard16` multi-file eval** ([`outputs/qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json); `Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, `Strata 0.1.77 · DFlash2 · no --loop-adapter`, `RTX 3070 Ti 8 GB + RTX 3070 8 GB`, commit `df02dff`):
+  - Strict `A_base` baseline (no Auto-Salvage) `6/16 (37.5%)` (`hard10 4/10`, `unseen6 2/6`) → **`FLoTriS-APEX 10/16 (62.5%)`** (`hard10 8/10 [80.0%]`, `unseen6 2/6 [33.3%]`, **`+25.0 pp` / `1.67×` overall**, **`2.0×` on `hard10`**, `0` reversals, `10/11 [90.9%]` oracle capture, mean `260.9s`).
+  - Honest attribution: all `+4` net gains over the strict baseline came from Auto-Salvage recovering valid public-passing workspaces on turn-cap runs (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`); multi-candidate selection + CEGIS added `+0` on top of `A_base + Auto-Salvage` (`1` oracle miss on `exact_poly_gcd`). Notably solved `sliding_quantile_heap` (`0/3` on 125B `Qwen 3.8 IQ3_S`).
 
 ### Known limitations
 - Live multi-language execution is verified on **Python and JavaScript/Node only**. The Go/Rust adapters are unit-tested but have not been verified in a live run. TypeScript sources are scanned by the anti-hardcoding gate, but no live TypeScript repository has been run yet.

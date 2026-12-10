@@ -126,6 +126,20 @@
   3. `0` repo-level errors in either run (`30` + `63` LLM calls, all returning completions, i.e. no `loop_passes` HTTP 400). One call per run was truncated at the token limit (`truncated_calls: 1`).
   4. Live execution is verified on Python + JavaScript/Node only. Go/Rust adapters have unit-tested splitters/classifiers and fail-closed toolchain checks, but have not been verified in a live run.
 
+### 6B. Phase C-2 · 16 GB Consumer GPU `Hard16` Multi-File Eval (`Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, Commit `df02dff`)
+
+> **Environment**: `Qwen4-35B-A3B GSQ-RCO-IQ3_XXS` (3-bit XXS) · `Strata 0.1.77 · DFlash2 · no --loop-adapter` · `RTX 3070 Ti 8 GB + RTX 3070 8 GB` (`16 GB VRAM`) · **Raw artifact**: [`qwen4_35b_iq3xxs_hard16_eval.json`](qwen4_35b_iq3xxs_hard16_eval.json).
+
+| Configuration | `Hard16` (16) | `hard10` (10) | `unseen6` OOD (6) | Notes |
+| --- | ---: | ---: | ---: | --- |
+| `A_base` strict solo *(no Auto-Salvage)* | `6/16 (37.5%)` | `4/10 (40.0%)` | `2/6 (33.3%)` | Strict submitted-only baseline |
+| `C_diverse` strict solo *(no Auto-Salvage)* | `5/16 (31.2%)` | `5/10 (50.0%)` | `0/6 (0.0%)` | `temp=0.65` branch |
+| `B_analytical` + Auto-Salvage | `7/16 (43.8%)` | `6/10 (60.0%)` | `1/6 (16.7%)` | `temp=0.35` branch |
+| `A_base` + Auto-Salvage | `10/16 (62.5%)` | `8/10 (80.0%)` | `2/6 (33.3%)` | `+4` rescued from turn-cap unsubmitted workspaces |
+| **Stage 3 `FLoTriS-APEX` Final** | **`10/16 (62.5%)`** | **`8/10 (80.0%)`** | **`2/6 (33.3%)`** | **`+25.0 pp` (`1.67×`) vs. strict · `hard10 2.0×` · `0` reversals · `10/11 (90.9%)` oracle · `260.9s` mean** |
+
+- **Attribution**: All `+4` gains (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`) came from Auto-Salvage. Over `A_base + Auto-Salvage`, 3-candidate selection + CEGIS added `+0` (`0` reversals; `1` oracle miss on `exact_poly_gcd`). Notably solved `sliding_quantile_heap` (`0/3` on 125B `Qwen 3.8 IQ3_S`).
+
 ---
 
 ## 7. Known Limits & Phase 2 Closure

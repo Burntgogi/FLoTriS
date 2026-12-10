@@ -126,6 +126,20 @@
   3. 두 실행 모두 저장소 단위 오류 `0`건(LLM 호출 `30` + `63`회 모두 응답 반환, 즉 `loop_passes` HTTP 400 없음). 실행마다 1회 호출이 토큰 한도에서 잘렸다(`truncated_calls: 1`).
   4. 라이브 실행 검증은 Python + JavaScript/Node에 한정된다. Go/Rust 어댑터는 분할기·분류기 단위 테스트와 fail-closed 툴체인 점검을 갖췄지만 라이브 실행 검증은 하지 않았다.
 
+### 6B. Phase C-2 · 16 GB 소비자 GPU `Hard16` 멀티파일 실측 (`Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, 커밋 `df02dff`)
+
+> **환경**: `Qwen4-35B-A3B GSQ-RCO-IQ3_XXS` (3비트 XXS) · `Strata 0.1.77 · DFlash2 · --loop-adapter 없음` · `RTX 3070 Ti 8 GB + RTX 3070 8 GB` (`16 GB VRAM`) · **원자료**: [`qwen4_35b_iq3xxs_hard16_eval.json`](qwen4_35b_iq3xxs_hard16_eval.json).
+
+| 구성 | `Hard16` (16) | `hard10` (10) | `unseen6` OOD (6) | 비고 |
+| --- | ---: | ---: | ---: | --- |
+| `A_base` 순정 단독 *(Auto-Salvage 제외)* | `6/16 (37.5%)` | `4/10 (40.0%)` | `2/6 (33.3%)` | `finish()` 제출 기준선 |
+| `C_diverse` 순정 단독 *(Auto-Salvage 제외)* | `5/16 (31.2%)` | `5/10 (50.0%)` | `0/6 (0.0%)` | `temp=0.65` 분기 |
+| `B_analytical` + Auto-Salvage | `7/16 (43.8%)` | `6/10 (60.0%)` | `1/6 (16.7%)` | `temp=0.35` 분기 |
+| `A_base` + Auto-Salvage | `10/16 (62.5%)` | `8/10 (80.0%)` | `2/6 (33.3%)` | 턴 초과 미제출 워크스페이스 `+4` 구제 |
+| **3단 `FLoTriS-APEX` 최종** | **`10/16 (62.5%)`** | **`8/10 (80.0%)`** | **`2/6 (33.3%)`** | **순정 대비 `+25.0 pp` (`1.67×`) · `hard10 2.0×` · 역전 `0` · 오라클 `10/11 (90.9%)` · 평균 `260.9s`** |
+
+- **요인 분해**: `+4` 순증(`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`)은 전량 Auto-Salvage 기여이며, `A_base + Auto-Salvage` 대비 3후보 선택·CEGIS 추가 순증은 `+0`(역전 `0`, `exact_poly_gcd` 오라클 1건 미포획). 기존 125B `Qwen 3.8 IQ3_S`에서 `0/3` 실패했던 `sliding_quantile_heap`을 통과.
+
 ---
 
 ## 7. 확인된 한계와 Phase 2 종료
