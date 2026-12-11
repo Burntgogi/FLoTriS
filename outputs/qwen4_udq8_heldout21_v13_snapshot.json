@@ -1,0 +1,1645 @@
+{
+  "suite": "HeldOut50_first21_snapshot",
+  "quant": "UD-Q8_K_XL_48GB",
+  "solver_commit": "2fc13dd",
+  "eval_commit": "70f5cf8",
+  "summary": {
+    "n_tasks": 21,
+    "anchor_strict_hidden_passed": 16,
+    "anchor_salvage_hidden_passed": 18,
+    "anchor_salvage_rate": 0.8571,
+    "v13_hidden_passed": 18,
+    "v13_rate": 0.8571,
+    "paired_table": {
+      "both_pass": 18,
+      "b_rescues_anchor_fail_v13_pass": 0,
+      "c_reversals_anchor_pass_v13_fail": 0,
+      "both_fail": 3
+    },
+    "net_gain_tasks": 0,
+    "net_gain_pp": 0.0,
+    "mcnemar_two_sided_p": 1.0,
+    "escalated_count": 13,
+    "promoted_count": 2,
+    "rescued_task_ids": [],
+    "reversed_task_ids": [],
+    "promoted_task_ids": [
+      "ho_04_edmonds_arborescence",
+      "ho_11_treap_implicit_rope"
+    ],
+    "wall_s_total": 11179.19,
+    "wall_s_mean": 532.34,
+    "gpu_s_total": 11166.87,
+    "gpu_s_mean": 531.76,
+    "anchor_wall_s_mean": 195.85,
+    "overhead_vs_anchor": 2.718,
+    "verdict": "NO_GAIN_ENFORCE_DELETION_RULE"
+  },
+  "results": [
+    {
+      "task_id": "ho_01_dinic_min_cut",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "oracle_passed": 11,
+      "oracle_total": 11,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 13,
+          "gen_tokens": 7440,
+          "wall_s": 225.64,
+          "oracle_passed": 11,
+          "oracle_total": 11,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 252.713,
+        "gpu_s": 252.318,
+        "oracle_cpu_s": 0.216,
+        "prompt_tokens": 85620,
+        "completion_tokens": 10085,
+        "total_tokens": 95705,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 252.93
+    },
+    {
+      "task_id": "ho_02_hungarian_min_assign",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": false,
+          "salvaged": true,
+          "model_calls": 16,
+          "gen_tokens": 10201,
+          "wall_s": 433.72,
+          "oracle_passed": 10,
+          "oracle_total": 10,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 440.736,
+        "gpu_s": 440.361,
+        "oracle_cpu_s": 0.034,
+        "prompt_tokens": 126657,
+        "completion_tokens": 12046,
+        "total_tokens": 138703,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 440.95
+    },
+    {
+      "task_id": "ho_03_tarjan_bridges_bcc",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 8,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 15,
+          "gen_tokens": 10014,
+          "wall_s": 457.76,
+          "oracle_passed": 8,
+          "oracle_total": 10,
+          "oracle_rate": 0.8
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 14,
+          "gen_tokens": 13493,
+          "wall_s": 58.79,
+          "oracle_passed": 8,
+          "oracle_total": 10,
+          "oracle_rate": 0.8,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 14571,
+          "wall_s": 270.92,
+          "oracle_passed": 8,
+          "oracle_total": 10,
+          "oracle_rate": 0.8,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 859.877,
+        "gpu_s": 859.095,
+        "oracle_cpu_s": 0.265,
+        "prompt_tokens": 397671,
+        "completion_tokens": 40151,
+        "total_tokens": 437822,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 6,
+        "packets_reproduced": 0
+      },
+      "wall_s": 860.1
+    },
+    {
+      "task_id": "ho_04_edmonds_arborescence",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "Plan_C",
+      "reason": "Plan_C_rescued_from_public_fail",
+      "escalated": true,
+      "anchor_public_ok": false,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": false,
+      "v13_hidden_passed": false,
+      "anchor_hidden": {
+        "passed": false,
+        "exit_code": -1,
+        "passed_count": 0,
+        "failed_count": 3,
+        "collected": 0,
+        "reason": "empty_edits"
+      },
+      "v13_hidden": {
+        "passed": false,
+        "exit_code": 1,
+        "passed_count": 1,
+        "failed_count": 2,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 11,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 16384,
+          "wall_s": 457.6,
+          "oracle_passed": 0,
+          "oracle_total": 11,
+          "oracle_rate": 0.0
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 13994,
+          "wall_s": 735.63,
+          "oracle_passed": 0,
+          "oracle_total": 11,
+          "oracle_rate": 0.0,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": false,
+          "salvaged": true,
+          "model_calls": 11,
+          "gen_tokens": 10835,
+          "wall_s": 304.64,
+          "oracle_passed": 10,
+          "oracle_total": 11,
+          "oracle_rate": 0.909,
+          "promoted": true,
+          "promo_reason": "rescued_from_public_fail"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "rejected_public_failed"
+      },
+      "ledger": {
+        "wall_s": 1664.526,
+        "gpu_s": 1663.302,
+        "oracle_cpu_s": 0.033,
+        "prompt_tokens": 350833,
+        "completion_tokens": 43633,
+        "total_tokens": 394466,
+        "model_calls": 5,
+        "oracle_runs": 1,
+        "packets_emitted": 1,
+        "packets_reproduced": 0
+      },
+      "wall_s": 1664.7
+    },
+    {
+      "task_id": "ho_05_eulerian_trail_lex",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": false,
+      "v13_hidden_passed": false,
+      "anchor_hidden": {
+        "passed": false,
+        "exit_code": 1,
+        "passed_count": 1,
+        "failed_count": 2,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": false,
+        "exit_code": 1,
+        "passed_count": 1,
+        "failed_count": 2,
+        "collected": 3
+      },
+      "oracle_passed": 5,
+      "oracle_total": 11,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": false,
+          "salvaged": true,
+          "model_calls": 13,
+          "gen_tokens": 16199,
+          "wall_s": 218.69,
+          "oracle_passed": 5,
+          "oracle_total": 11,
+          "oracle_rate": 0.455
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 13,
+          "gen_tokens": 16384,
+          "wall_s": 727.68,
+          "oracle_passed": 0,
+          "oracle_total": 11,
+          "oracle_rate": 0.0,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 16384,
+          "wall_s": 487.58,
+          "oracle_passed": 0,
+          "oracle_total": 11,
+          "oracle_rate": 0.0,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 1487.429,
+        "gpu_s": 1486.719,
+        "oracle_cpu_s": 0.025,
+        "prompt_tokens": 402111,
+        "completion_tokens": 51964,
+        "total_tokens": 454075,
+        "model_calls": 4,
+        "oracle_runs": 1,
+        "packets_emitted": 6,
+        "packets_reproduced": 0
+      },
+      "wall_s": 1487.65
+    },
+    {
+      "task_id": "ho_06_aho_corasick_overlap",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 11,
+      "oracle_total": 11,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 9,
+          "gen_tokens": 4700,
+          "wall_s": 397.01,
+          "oracle_passed": 11,
+          "oracle_total": 11,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 516.415,
+        "gpu_s": 516.226,
+        "oracle_cpu_s": 0.015,
+        "prompt_tokens": 46256,
+        "completion_tokens": 6396,
+        "total_tokens": 52652,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 516.63
+    },
+    {
+      "task_id": "ho_07_suffix_array_lcp",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 9,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 10,
+          "gen_tokens": 5915,
+          "wall_s": 434.09,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": false,
+          "salvaged": true,
+          "model_calls": 16,
+          "gen_tokens": 15716,
+          "wall_s": 455.83,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": false,
+          "salvaged": true,
+          "model_calls": 16,
+          "gen_tokens": 13406,
+          "wall_s": 546.83,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 1670.201,
+        "gpu_s": 1668.764,
+        "oracle_cpu_s": 0.069,
+        "prompt_tokens": 383412,
+        "completion_tokens": 37186,
+        "total_tokens": 420598,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 3,
+        "packets_reproduced": 0
+      },
+      "wall_s": 1670.42
+    },
+    {
+      "task_id": "ho_08_z_algorithm_period",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 11,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 7,
+          "gen_tokens": 4353,
+          "wall_s": 223.83,
+          "oracle_passed": 10,
+          "oracle_total": 11,
+          "oracle_rate": 0.909
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 8,
+          "gen_tokens": 4307,
+          "wall_s": 113.39,
+          "oracle_passed": 10,
+          "oracle_total": 11,
+          "oracle_rate": 0.909,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 10,
+          "gen_tokens": 6647,
+          "wall_s": 238.51,
+          "oracle_passed": 10,
+          "oracle_total": 11,
+          "oracle_rate": 0.909,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 699.206,
+        "gpu_s": 698.546,
+        "oracle_cpu_s": 0.046,
+        "prompt_tokens": 121248,
+        "completion_tokens": 17074,
+        "total_tokens": 138322,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 3,
+        "packets_reproduced": 0
+      },
+      "wall_s": 699.43
+    },
+    {
+      "task_id": "ho_09_shunting_yard_ast",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "oracle_passed": 13,
+      "oracle_total": 15,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 11,
+          "gen_tokens": 5402,
+          "wall_s": 219.95,
+          "oracle_passed": 13,
+          "oracle_total": 15,
+          "oracle_rate": 0.867
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 9475,
+          "wall_s": 400.88,
+          "oracle_passed": 13,
+          "oracle_total": 15,
+          "oracle_rate": 0.867,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 10,
+          "gen_tokens": 5295,
+          "wall_s": 253.53,
+          "oracle_passed": 13,
+          "oracle_total": 15,
+          "oracle_rate": 0.867,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 902.557,
+        "gpu_s": 901.664,
+        "oracle_cpu_s": 0.375,
+        "prompt_tokens": 321318,
+        "completion_tokens": 22877,
+        "total_tokens": 344195,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 6,
+        "packets_reproduced": 0
+      },
+      "wall_s": 902.73
+    },
+    {
+      "task_id": "ho_10_toposort_lex_kahn",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "oracle_passed": 15,
+      "oracle_total": 15,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 8,
+          "gen_tokens": 2574,
+          "wall_s": 13.64,
+          "oracle_passed": 15,
+          "oracle_total": 15,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 25.432,
+        "gpu_s": 25.163,
+        "oracle_cpu_s": 0.095,
+        "prompt_tokens": 31377,
+        "completion_tokens": 5790,
+        "total_tokens": 37167,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 25.65
+    },
+    {
+      "task_id": "ho_11_treap_implicit_rope",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "Plan_C",
+      "reason": "Plan_C_rescued_from_public_fail",
+      "escalated": true,
+      "anchor_public_ok": false,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": false,
+      "v13_hidden_passed": false,
+      "anchor_hidden": {
+        "passed": false,
+        "exit_code": -1,
+        "passed_count": 0,
+        "failed_count": 3,
+        "collected": 0,
+        "reason": "empty_edits"
+      },
+      "v13_hidden": {
+        "passed": false,
+        "exit_code": 1,
+        "passed_count": 1,
+        "failed_count": 2,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 14631,
+          "wall_s": 69.98,
+          "oracle_passed": 0,
+          "oracle_total": 10,
+          "oracle_rate": 0.0
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 12740,
+          "wall_s": 54.92,
+          "oracle_passed": 0,
+          "oracle_total": 10,
+          "oracle_rate": 0.0,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": false,
+          "salvaged": true,
+          "model_calls": 16,
+          "gen_tokens": 12055,
+          "wall_s": 61.97,
+          "oracle_passed": 10,
+          "oracle_total": 10,
+          "oracle_rate": 1.0,
+          "promoted": true,
+          "promo_reason": "rescued_from_public_fail"
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 200.553,
+        "gpu_s": 199.508,
+        "oracle_cpu_s": 0.024,
+        "prompt_tokens": 502334,
+        "completion_tokens": 43072,
+        "total_tokens": 545406,
+        "model_calls": 4,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 200.82
+    },
+    {
+      "task_id": "ho_12_segment_tree_lazy",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 13,
+      "oracle_total": 13,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 10,
+          "gen_tokens": 5657,
+          "wall_s": 112.83,
+          "oracle_passed": 13,
+          "oracle_total": 13,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 161.652,
+        "gpu_s": 161.335,
+        "oracle_cpu_s": 0.141,
+        "prompt_tokens": 58582,
+        "completion_tokens": 8033,
+        "total_tokens": 66615,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 162.12
+    },
+    {
+      "task_id": "ho_13_fenwick_order_stat",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 9,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 10,
+          "gen_tokens": 5998,
+          "wall_s": 252.39,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 10,
+          "gen_tokens": 3897,
+          "wall_s": 220.88,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 12,
+          "gen_tokens": 6248,
+          "wall_s": 378.74,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 953.902,
+        "gpu_s": 953.283,
+        "oracle_cpu_s": 0.1,
+        "prompt_tokens": 175837,
+        "completion_tokens": 18197,
+        "total_tokens": 194034,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 3,
+        "packets_reproduced": 0
+      },
+      "wall_s": 954.12
+    },
+    {
+      "task_id": "ho_14_dsu_rollback_bipartite",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 11,
+          "gen_tokens": 5031,
+          "wall_s": 285.48,
+          "oracle_passed": 10,
+          "oracle_total": 10,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 326.351,
+        "gpu_s": 326.058,
+        "oracle_cpu_s": 0.017,
+        "prompt_tokens": 72416,
+        "completion_tokens": 6410,
+        "total_tokens": 78826,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 326.57
+    },
+    {
+      "task_id": "ho_15_lca_binary_lifting",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "oracle_passed": 9,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 11,
+          "gen_tokens": 9754,
+          "wall_s": 94.98,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 11,
+          "gen_tokens": 7245,
+          "wall_s": 33.62,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 14,
+          "gen_tokens": 9929,
+          "wall_s": 41.28,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 184.477,
+        "gpu_s": 183.895,
+        "oracle_cpu_s": 0.058,
+        "prompt_tokens": 288869,
+        "completion_tokens": 30278,
+        "total_tokens": 319147,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 3,
+        "packets_reproduced": 0
+      },
+      "wall_s": 184.7
+    },
+    {
+      "task_id": "ho_16_knapsack_bounded_recon",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 9,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 7,
+          "gen_tokens": 2176,
+          "wall_s": 10.91,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 11,
+          "gen_tokens": 10353,
+          "wall_s": 44.55,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 10,
+          "gen_tokens": 5116,
+          "wall_s": 23.68,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 93.872,
+        "gpu_s": 93.278,
+        "oracle_cpu_s": 0.083,
+        "prompt_tokens": 128037,
+        "completion_tokens": 19047,
+        "total_tokens": 147084,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 3,
+        "packets_reproduced": 0
+      },
+      "wall_s": 94.14
+    },
+    {
+      "task_id": "ho_17_lis_patience_count",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 9,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 14,
+          "gen_tokens": 8085,
+          "wall_s": 38.78,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 14,
+          "gen_tokens": 14143,
+          "wall_s": 66.23,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 14103,
+          "wall_s": 66.76,
+          "oracle_passed": 9,
+          "oracle_total": 10,
+          "oracle_rate": 0.9,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 213.944,
+        "gpu_s": 213.356,
+        "oracle_cpu_s": 0.075,
+        "prompt_tokens": 402612,
+        "completion_tokens": 37957,
+        "total_tokens": 440569,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 3,
+        "packets_reproduced": 0
+      },
+      "wall_s": 214.21
+    },
+    {
+      "task_id": "ho_18_damerau_osa_edit",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": false,
+          "salvaged": true,
+          "model_calls": 16,
+          "gen_tokens": 16384,
+          "wall_s": 71.08,
+          "oracle_passed": 10,
+          "oracle_total": 10,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 81.737,
+        "gpu_s": 81.344,
+        "oracle_cpu_s": 0.04,
+        "prompt_tokens": 172244,
+        "completion_tokens": 19424,
+        "total_tokens": 191668,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 82.06
+    },
+    {
+      "task_id": "ho_19_matrix_chain_parens",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_oracle_clean_exit",
+      "escalated": false,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 10,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 8,
+          "gen_tokens": 2780,
+          "wall_s": 13.6,
+          "oracle_passed": 10,
+          "oracle_total": 10,
+          "oracle_rate": 1.0
+        }
+      ],
+      "cegis": {
+        "attempted": false,
+        "accepted": false,
+        "reason": "skipped"
+      },
+      "ledger": {
+        "wall_s": 21.418,
+        "gpu_s": 21.222,
+        "oracle_cpu_s": 0.023,
+        "prompt_tokens": 27606,
+        "completion_tokens": 4946,
+        "total_tokens": 32552,
+        "model_calls": 2,
+        "oracle_runs": 1,
+        "packets_emitted": 0,
+        "packets_reproduced": 0
+      },
+      "wall_s": 21.64
+    },
+    {
+      "task_id": "ho_20_li_chao_convex_hull",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 3,
+        "failed_count": 0,
+        "collected": 3
+      },
+      "oracle_passed": 10,
+      "oracle_total": 11,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 16,
+          "gen_tokens": 11484,
+          "wall_s": 49.08,
+          "oracle_passed": 10,
+          "oracle_total": 11,
+          "oracle_rate": 0.909
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 11,
+          "gen_tokens": 10320,
+          "wall_s": 43.67,
+          "oracle_passed": 10,
+          "oracle_total": 11,
+          "oracle_rate": 0.909,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 14,
+          "gen_tokens": 11774,
+          "wall_s": 54.99,
+          "oracle_passed": 10,
+          "oracle_total": 11,
+          "oracle_rate": 0.909,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 196.839,
+        "gpu_s": 196.276,
+        "oracle_cpu_s": 0.043,
+        "prompt_tokens": 344073,
+        "completion_tokens": 36449,
+        "total_tokens": 380522,
+        "model_calls": 5,
+        "oracle_runs": 3,
+        "packets_emitted": 3,
+        "packets_reproduced": 0
+      },
+      "wall_s": 197.06
+    },
+    {
+      "task_id": "ho_21_2pl_deadlock_waitfor",
+      "model": "qwen4-35b-a3b-ud-q8_k_xl",
+      "chosen": "A_anchor",
+      "reason": "anchor_retained_after_kplan",
+      "escalated": true,
+      "anchor_public_ok": true,
+      "v13_public_ok": true,
+      "anchor_hidden_passed": true,
+      "v13_hidden_passed": true,
+      "anchor_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "v13_hidden": {
+        "passed": true,
+        "exit_code": 0,
+        "passed_count": 4,
+        "failed_count": 0,
+        "collected": 4
+      },
+      "oracle_passed": 13,
+      "oracle_total": 15,
+      "attempts": [
+        {
+          "stage": "A_anchor",
+          "public_ok": true,
+          "strict_public_ok": true,
+          "salvaged": false,
+          "model_calls": 14,
+          "gen_tokens": 5986,
+          "wall_s": 31.9,
+          "oracle_passed": 13,
+          "oracle_total": 15,
+          "oracle_rate": 0.867
+        },
+        {
+          "stage": "Plan_B",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 13,
+          "gen_tokens": 16384,
+          "wall_s": 78.11,
+          "oracle_passed": 0,
+          "oracle_total": 15,
+          "oracle_rate": 0.0,
+          "promoted": false,
+          "promo_reason": "not_better"
+        },
+        {
+          "stage": "Plan_C",
+          "public_ok": false,
+          "strict_public_ok": false,
+          "salvaged": false,
+          "model_calls": 12,
+          "gen_tokens": 16384,
+          "wall_s": 84.4,
+          "oracle_passed": 0,
+          "oracle_total": 15,
+          "oracle_rate": 0.0,
+          "promoted": false,
+          "promo_reason": "not_better"
+        }
+      ],
+      "cegis": {
+        "attempted": true,
+        "accepted": false,
+        "reason": "no_bug_or_no_change"
+      },
+      "ledger": {
+        "wall_s": 225.351,
+        "gpu_s": 225.153,
+        "oracle_cpu_s": 0.019,
+        "prompt_tokens": 385693,
+        "completion_tokens": 42850,
+        "total_tokens": 428543,
+        "model_calls": 5,
+        "oracle_runs": 1,
+        "packets_emitted": 2,
+        "packets_reproduced": 0
+      },
+      "wall_s": 225.57
+    }
+  ]
+}
