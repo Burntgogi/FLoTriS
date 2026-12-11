@@ -33,14 +33,19 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .backend_capabilities import infer_backend_capabilities
+from .backend_capabilities import infer_backend_capabilities, sanitize_chat_payload
 from .bench_heldout50 import (
     exact_mcnemar_two_sided,
     grade_hidden,
     wait_until_slot_free,
 )
 from .bench_realistic import PUBLIC, RealisticTask
-from .cross_verify_plugin import cegis_repair_patch_via_http, split_pytest_functions
+from .cross_verify_plugin import (
+    _post_chat_completion,
+    cegis_repair_patch_via_http,
+    extract_python_code_block,
+    split_pytest_functions,
+)
 from .flotris_core import Ledger
 from .flotris_q4 import (
     Q4KPlanConfig,
@@ -62,6 +67,133 @@ _FORBIDDEN_IMPORTS: frozenset[str] = frozenset(
         "pathlib",
     }
 )
+
+HETERO_ORACLE_SYSTEM_PROMPT = """You are an independent formal-verification engineer authoring high-precision, zero-false-alarm specification oracles in pytest.
+You see ONLY `docs/spec.md`, the initial starter skeleton under `src/`, and `tests/test_public.py`. You do NOT see any candidate edits or hidden tests.
+
+Write 6 to 8 standalone `def test_inv_*():` and `def test_brute_*():` pytest functions:
+1. Every assertion MUST follow unambiguously from `docs/spec.md`. Never invent unspecified tie-breaking rules; when multiple outputs are valid, assert mathematical/structural validity instead of one arbitrary witness.
+2. Target real algorithmic and protocol edge cases stated in `docs/spec.md` (empty/degenerate inputs, exact error types like `ValueError`, boundary sizes, round-trip invariants, and small-N naive brute-force cross-checks with fixed `random.Random(0)`).
+3. Import ONLY `from api import evaluate` (plus safe Python stdlib and `pytest`). NEVER import `core`, `os`, `pathlib`, `subprocess`, `socket`, `urllib`, `http`, `ctypes`, or `shutil`, and NEVER call `open`, `exec`, `eval`, `compile`, or `__import__`.
+4. Each test MUST finish in < 1.0 second. Output ONLY one ```python ... ``` block. No prose."""
+
+
+def _normalize_base_root(base_url: str) -> str:
+    root = base_url.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    return root
+
+
+def synthesize_heterogeneous_oracle_via_http(
+    task: RealisticTask,
+    *,
+    oracle_base_url: str,
+    oracle_model: str,
+    oracle_api_key: str = "",
+    seed: int = 42,
+    temperature: float = 0.0,
+    max_tokens: int = 4096,
+    timeout_s: float = 180.0,
+    ledger: Ledger | None = None,
+) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+    """Synthesize a blind spec-only oracle suite from an external OpenAI-compatible model endpoint.
+
+    Physically strips `hidden_test` and `reference_edits` via `export_public_only_specs([task])`
+    before constructing the prompt, applies `BackendCapabilities` payload sanitization, filters
+    the returned pytest functions through the AST hygiene checker, and records external oracle
+    wall-time/tokens separately in `ledger` under stage `"hetero_oracle_synth"`.
+    """
+    pub_spec = export_public_only_specs([task])[0]
+    pub_files = pub_spec["files"]
+    spec_md = pub_files.get("docs/spec.md", "")
+    pub_test = pub_files.get(PUBLIC, "")
+    skel = "\n\n".join(
+        f"### {k}\n```python\n{v}\n```"
+        for k, v in sorted(pub_files.items())
+        if k.startswith("src/")
+    )
+    user_msg = (
+        f"Task ID: {pub_spec['task_id']}\n"
+        f"Prompt: {pub_spec['prompt']}\n\n"
+        f"=== docs/spec.md ===\n{spec_md}\n\n"
+        f"=== Starter src/ ===\n{skel}\n\n"
+        f"=== tests/test_public.py ===\n```python\n{pub_test}\n```"
+    )
+    caps = infer_backend_capabilities(oracle_model)
+    body: dict[str, Any] = {
+        "model": oracle_model,
+        "temperature": float(temperature),
+        "top_p": 1.0,
+        "seed": int(seed),
+        "max_tokens": int(max_tokens),
+        "stream": False,
+        "messages": [
+            {"role": "system", "content": HETERO_ORACLE_SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+    }
+    body, _ = sanitize_chat_payload(body, caps)
+    usage_sink: dict[str, int] = {}
+    t0 = time.monotonic()
+    raw = _post_chat_completion(
+        base_url=_normalize_base_root(oracle_base_url),
+        api_key=oracle_api_key,
+        body=body,
+        timeout_s=timeout_s,
+        caps=caps,
+        usage_sink=usage_sink,
+    )
+    dt = time.monotonic() - t0
+    if ledger is not None:
+        ledger.record_model_call(
+            stage="hetero_oracle_synth",
+            gpu_s=dt,
+            prompt_tokens=usage_sink.get("prompt_tokens", 0),
+            completion_tokens=usage_sink.get("completion_tokens", 0),
+            extra={"oracle_model": oracle_model},
+        )
+    code = extract_python_code_block(raw)
+    return sanitize_external_oracle_source(code)
+
+
+def generate_oracle_bundle_via_http(
+    *,
+    suite: str,
+    oracle_base_url: str,
+    oracle_model: str,
+    oracle_api_key: str = "",
+    output_path: Path,
+    seed: int = 42,
+    temperature: float = 0.0,
+) -> dict[str, Any]:
+    """Synthesize and seal a sanitized heterogeneous oracle bundle from a live external endpoint."""
+    tasks = _load_suite_tasks(suite)
+    oracles_by_task: dict[str, list[tuple[str, str]]] = {}
+    rejected_all: dict[str, list[dict[str, str]]] = {}
+    for idx, task in enumerate(tasks, 1):
+        acc, rej = synthesize_heterogeneous_oracle_via_http(
+            task,
+            oracle_base_url=oracle_base_url,
+            oracle_model=oracle_model,
+            oracle_api_key=oracle_api_key,
+            seed=seed,
+            temperature=temperature,
+        )
+        oracles_by_task[task.task_id] = acc
+        if rej:
+            rejected_all[task.task_id] = rej
+        print(f"[{idx}/{len(tasks)}] {task.task_id}: accepted={len(acc)} rejected={len(rej)}", flush=True)
+    bundle = build_oracle_bundle(
+        suite=suite,
+        oracle_author=oracle_model,
+        oracles_by_task=oracles_by_task,
+    )
+    if rejected_all:
+        bundle["rejected"] = {**bundle.get("rejected", {}), **rejected_all}
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(bundle, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    return bundle
 
 
 def export_public_only_specs(tasks: Sequence[RealisticTask]) -> list[dict[str, Any]]:
@@ -341,7 +473,10 @@ def _load_suite_tasks(suite_name: str) -> tuple[RealisticTask, ...]:
 def run_hetero_paired_live(
     *,
     suite: str,
-    oracle_bundle_path: Path,
+    oracle_bundle_path: Path | None = None,
+    oracle_base_url: str | None = None,
+    oracle_model: str | None = None,
+    oracle_api_key: str = "",
     base_url: str,
     model: str,
     api_key: str,
@@ -353,14 +488,19 @@ def run_hetero_paired_live(
     anchor_seed: int = 42,
     config: Q4KPlanConfig | None = None,
 ) -> dict[str, Any]:
-    """Run paired `A_anchor + Auto-Salvage` vs `v0.4.0 Heterogeneous Cross-Model Oracle K-Plan`."""
+    """Run paired `A_anchor + Auto-Salvage` vs `v0.4.0 Heterogeneous Cross-Model Oracle K-Plan`.
+
+    Supports either a pre-generated sanitized oracle bundle (`oracle_bundle_path`) OR live
+    runtime oracle synthesis from an external OpenAI-compatible endpoint (`oracle_base_url` +
+    `oracle_model`). External oracle latency/tokens are recorded separately in the `Ledger`.
+    """
+    if oracle_bundle_path is None and not (oracle_base_url and oracle_model):
+        raise ValueError("Provide either oracle_bundle_path or both oracle_base_url and oracle_model")
     tasks = list(_load_suite_tasks(suite))
-    bundle = load_oracle_bundle(oracle_bundle_path)
+    bundle = load_oracle_bundle(oracle_bundle_path) if oracle_bundle_path is not None else None
     cfg = config if config is not None else Q4KPlanConfig.external_oracle_kplan()
 
-    base_root = base_url.rstrip("/")
-    if base_root.endswith("/v1"):
-        base_root = base_root[:-3]
+    base_root = _normalize_base_root(base_url)
 
     output_jsonl.parent.mkdir(parents=True, exist_ok=True)
     summary_json.parent.mkdir(parents=True, exist_ok=True)
@@ -392,7 +532,19 @@ def run_hetero_paired_live(
             continue
         t0 = time.monotonic()
         led = Ledger()
-        ext_oracles = bundle.get(task.task_id) or []
+        if bundle is not None:
+            ext_oracles = bundle.get(task.task_id) or []
+        else:
+            assert oracle_base_url and oracle_model
+            ext_oracles, _ = synthesize_heterogeneous_oracle_via_http(
+                task,
+                oracle_base_url=oracle_base_url,
+                oracle_model=oracle_model,
+                oracle_api_key=oracle_api_key,
+                seed=anchor_seed,
+                temperature=0.0,
+                ledger=led,
+            )
 
         def _cegis(t: RealisticTask, cur_edits: Mapping[str, str], fails: Sequence[Any]) -> dict[str, str] | None:
             return cegis_repair_patch_via_http(
@@ -495,14 +647,19 @@ def run_hetero_paired_live(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="v0.4.0 Heterogeneous Cross-Model Oracle Verification CLI.")
+    p = argparse.ArgumentParser(description="v0.4.0 Heterogeneous Cross-Model Oracle Verification CLI (`flotris-hetero`).")
     p.add_argument("--suite", choices=("cross_oracle12", "heldout50"), default="cross_oracle12")
     p.add_argument("--export-public-specs", type=Path, default=None, help="Write stripped public-only specs JSON.")
+    p.add_argument("--generate-bundle", type=Path, default=None, help="Synthesize & seal a blind oracle bundle via external HTTP model.")
     p.add_argument("--eval-live", action="store_true", help="Run paired live heterogeneous oracle evaluation.")
     p.add_argument("--oracle-bundle", type=Path, default=None, help="Path to sanitized oracle bundle JSON.")
-    p.add_argument("--base-url", type=str, default="http://127.0.0.1:18086")
-    p.add_argument("--model", type=str, default="")
-    p.add_argument("--api-key", type=str, default="")
+    p.add_argument("--oracle-base-url", type=str, default="", help="External OpenAI-compatible endpoint for runtime blind oracle synthesis.")
+    p.add_argument("--oracle-model", type=str, default="", help="External model id for runtime blind oracle synthesis.")
+    p.add_argument("--oracle-api-key-env", type=str, default="FLOTRIS_ORACLE_API_KEY", help="Env var holding external oracle API key.")
+    p.add_argument("--base-url", type=str, default="http://127.0.0.1:18086", help="Student model OpenAI-compatible base URL.")
+    p.add_argument("--model", type=str, default="", help="Student model id.")
+    p.add_argument("--api-key", type=str, default="", help="Optional student API key (prefer --api-key-env).")
+    p.add_argument("--api-key-env", type=str, default="STRATA_API_KEY", help="Env var holding student API key.")
     p.add_argument("--output-jsonl", type=Path, default=Path("outputs/cross_oracle12_hetero.jsonl"))
     p.add_argument("--summary-json", type=Path, default=Path("outputs/cross_oracle12_hetero_summary.json"))
     p.add_argument("--no-self-oracle-control", action="store_true")
@@ -518,13 +675,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Exported {len(specs)} public-only specs to {args.export_public_specs}")
         return 0
 
+    oracle_api_key = os.environ.get(args.oracle_api_key_env, "") if args.oracle_api_key_env else ""
+
+    if args.generate_bundle is not None:
+        if not (args.oracle_base_url and args.oracle_model):
+            p.error("--oracle-base-url and --oracle-model are required with --generate-bundle")
+        bundle = generate_oracle_bundle_via_http(
+            suite=args.suite,
+            oracle_base_url=args.oracle_base_url,
+            oracle_model=args.oracle_model,
+            oracle_api_key=oracle_api_key,
+            output_path=args.generate_bundle,
+        )
+        print(
+            f"Wrote bundle: suite={bundle['suite']} tasks={bundle['task_count']} "
+            f"tests={bundle['total_oracle_tests']} sha256={bundle['bundle_sha256']}"
+        )
+        return 0
+
     if args.eval_live:
-        if not args.model or args.oracle_bundle is None:
-            p.error("--model and --oracle-bundle are required with --eval-live")
-        api_key = args.api_key or os.environ.get("STRATA_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")
+        if not args.model:
+            p.error("--model is required with --eval-live")
+        if args.oracle_bundle is None and not (args.oracle_base_url and args.oracle_model):
+            p.error("Provide --oracle-bundle OR both --oracle-base-url and --oracle-model with --eval-live")
+        api_key = args.api_key or os.environ.get(args.api_key_env, "") or os.environ.get("OPENAI_API_KEY", "")
         summary = run_hetero_paired_live(
             suite=args.suite,
             oracle_bundle_path=args.oracle_bundle,
+            oracle_base_url=args.oracle_base_url or None,
+            oracle_model=args.oracle_model or None,
+            oracle_api_key=oracle_api_key,
             base_url=args.base_url,
             model=args.model,
             api_key=api_key,

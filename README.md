@@ -13,7 +13,7 @@
   An OpenAI-compatible policy proxy (<code>flotris-proxy</code>) plus an isolated patch-verification and repair harness (<code>flotris-apex</code>) for Python and JavaScript repositories, usable with looped <code>Qwen 3.8</code> or any non-looped OpenAI-compatible backend.
 </p>
 
-<p align="center"><code>v0.3.0</code> · model-specialized adapters &amp; blind <code>HeldOut50</code> verification</p>
+<p align="center"><code>v0.4.0-beta.1</code> (<code>0.4.0b1</code>) · heterogeneous cross-model oracle preview &amp; 1.00× <code>Auto-Salvage</code></p>
 
 <p align="center">
   Built by <strong>Serio</strong> · Powered by
@@ -24,10 +24,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.3.0-1f6feb?style=flat-square" alt="Version v0.3.0">
-  <img src="https://img.shields.io/badge/Auto--Salvage%20(n%3D66%20pooled)-%2B18.2%20pp%20(p%3D0.00049%2C%201.00%C3%97)-2ea043?style=flat-square" alt="Auto-Salvage pooled n=66: +18.2 pp, p=0.00049, 1.00x cost">
+  <img src="https://img.shields.io/badge/Version-v0.4.0--beta.1-1f6feb?style=flat-square" alt="Version v0.4.0-beta.1">
+  <img src="https://img.shields.io/badge/Auto--Salvage%20(n%3D78%20pooled)-%2B16.7%20pp%20(p%3D0.00024%2C%201.00%C3%97)-2ea043?style=flat-square" alt="Auto-Salvage pooled n=78: +16.7 pp, p=0.00024, 1.00x cost">
+  <img src="https://img.shields.io/badge/Hetero%20Oracle%20(CrossOracle12)-9%2F12%20%E2%86%92%2012%2F12%20(0%25%20FA)-2ea043?style=flat-square" alt="Heterogeneous cross-model oracle on CrossOracle12: 9/12 to 12/12, 0% false alarms">
   <img src="https://img.shields.io/badge/Blind%20HeldOut50%20(16GB%20IQ3__XXS)-36%2F50%20%E2%86%92%2044%2F50%20(88%25)-2ea043?style=flat-square" alt="Blind HeldOut50 on 16GB IQ3_XXS: 36/50 to 44/50 (88%)">
-  <img src="https://img.shields.io/badge/Verify%20%26%20Repair%20Harness%20(Py%20%2B%20JS)-Run%201%2010%2F10-2ea043?style=flat-square" alt="Isolated multi-language verification and repair harness: Run 1 10/10">
   <img src="https://img.shields.io/badge/BackendCapabilities-0%20protocol%20errors%20(non--looped%20Qwen4)-8957e5?style=flat-square" alt="BackendCapabilities: 0 protocol errors on non-looped Qwen4">
   <img src="https://img.shields.io/badge/Same--Model%20Self--Oracle%20K--Plan-Quarantined%20(b%3D0%2C%20c%3D0)-d29922?style=flat-square" alt="Same-model self-oracle K-Plan quarantined after b=0, c=0 on HeldOut50">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-d29922?style=flat-square" alt="License: Apache-2.0"></a>
@@ -52,7 +52,8 @@ Every claim in this table can be checked against a raw artifact committed in [`o
 | Claim | Evidence | Artifact |
 | --- | --- | --- |
 | **Isolated multi-language verification & repair harness** (Python `pytest` + JavaScript `node --test`) | `Run 1`: `10/10` hidden-test pass from fixture candidates (anchor `1/10`, pool oracle `6/10`), `0` reversals | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
-| **Auto-Salvage (zero-overhead turn-cap recovery)** | Blind `HeldOut50` (16 GB `Qwen4 IQ3_XXS`): `36/50 → 44/50 (88.0%)`, `b=8, c=0`, `p=0.0078`, `1.00×` cost; pooled with `Hard16` (`n=66`): `42/66 → 54/66 (+18.2 pp, p=0.00049)` | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) · [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **Auto-Salvage (zero-overhead turn-cap recovery)** | Blind `HeldOut50` (16 GB `Qwen4 IQ3_XXS`): `36/50 → 44/50 (88.0%)`, `b=8, c=0`, `p=0.0078`, `1.00×` cost; pooled across `Hard16 + HeldOut50 + CrossOracle12` (`n=78`): `50/78 → 63/78 (+16.7 pp, p=0.00024)` | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) · [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **Heterogeneous cross-model oracle (`v0.4.0-beta.1`)** | Blind `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`): `Auto-Salvage 9/12` → **`12/12 (100%)`** (`b=3, c=0`, `1.60×` local GPU), passing-anchor false alarms dropped `7/9 (77.8%) → 0/9 (0.0%)` (`p=0.00226` Fisher) | [`qwen4_iq3_cross_oracle12_hetero_eval.json`](outputs/qwen4_iq3_cross_oracle12_hetero_eval.json) |
 | **3-bit 16 GB vs 8-bit 48 GB replication** | Head-to-head on `HeldOut50` `ho_01..21`: 3-bit `IQ3_XXS` `18/21 (85.7%)` = 8-bit `UD-Q8_K_XL` `18/21 (85.7%)` (`p=1.0`), `2.85×` faster anchor | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
 | **AST anti-hardcoding gate** | Flags the 4-entry lookup table in `arc191_c`'s promoted CEGIS repair (`rejected_hardcoding_overfit`) | [`stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json) |
 | **Model-agnostic `BackendCapabilities`** | `0` protocol errors on the non-looped `Qwen4-35B-A3B` (no `loop_passes` sent; `93` LLM calls across both runs) | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
@@ -96,6 +97,10 @@ An independent verification pipeline invoked explicitly for multi-file bugs and 
 - **Zero-Confirmation-Bias Counterexamples**: Synthesizes edge-case and metamorphic/property tests strictly from the issue/spec and pre-edit base repo, without showing candidate diffs. Tests that every candidate fails are discarded by the CodeT filter.
 - **Strict Pareto CEGIS + Unanimous-Failure Rescue + Anti-Hardcoding Gate**: Repairs failing code in one pass and promotes it only with **public tests passing + 0 regressions + a strict pass-count increase**, and only if the repair does not memorise failing-test literals.
 - **Experimental · Multi-Candidate Selection**: Up to 3 candidates (`A_base`, `B_*`, `C_diverse`) generated by switching per-request parameters on one server; ties are resolved with a Differential Tie-Breaker that evaluates **every** tied candidate on the same differential suite. Net gain over `A_base + Auto-Salvage` on the bundled runs is `+0` (see above).
+
+**New in `v0.4.0-beta.1` (heterogeneous cross-model oracle preview):**
+- **`flotris-hetero` CLI & runtime external oracle synthesis** (`fn_adapter/flotris_hetero.py`): physically strips `hidden_test` and `reference_edits`, synthesizes blind spec-only pytest oracles from an independent external OpenAI-compatible model (`--oracle-base-url`, `--oracle-model`, `--oracle-api-key-env`) or loads a sealed bundle (`--oracle-bundle`), enforces an AST hygiene filter (blocking private `core`, OS/network imports, and `open`/`eval`/`exec`), and accounts external oracle cost separately in `Ledger` (`hetero_oracle_synth`).
+- **Breaks the same-model blind spot**: On blind `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`), swapping only the oracle source from same-model `Qwen4` to a blind independent model cut passing-anchor false alarms from `7/9 (77.8%)` to `0/9 (0.0%)` (`p=0.00226`) and rescued all `3/3` anchor failures (`9/12 → 12/12`, `0` reversals, `1.60×` local GPU wall-time).
 
 **New in `v0.3.0` (model-specialized separation & deletion rule):**
 - **Isolated adapter modules**: Split shared primitives into `fn_adapter/flotris_core.py` (`CounterexamplePacket <= 2048 B`, `Ledger`, `AtomicCheckpoint`), looped `Qwen 3.8` stage-boundary depth control into `fn_adapter/flotris_q38.py` (`StageBoundaryDepthController`, `StateEpoch`), and non-looped `Qwen4` execution into `fn_adapter/flotris_q4.py` (enforced by AST module-isolation tests).
@@ -340,11 +345,24 @@ flotris-proxy \
 - **Why `v1.3` self-oracle K-Plan was quarantined**: On `HeldOut50`, `34/50` tasks escalated, and **`28/34 (82.4%)` were false alarms on already-passing anchor solutions** caused by self-generated oracle over-constraints. Strict Pareto + `min_pareto_gain=2` prevented all regressions (`c=0`), but same-model counterexamples rescued `0/6` true failures (`ho_04`, `ho_11`, `ho_18`, `ho_24`, `ho_28`, `ho_37`).
 - **Quantization parity replicated**: On the identical `ho_01..21` slice, 3-bit `IQ3_XXS` (`18/21`, `68.6s` mean anchor) tied 8-bit `UD-Q8_K_XL` (`18/21`, `195.9s` mean anchor, `p=1.0`, one swap each: `ho_05` vs `ho_18`) at `2.85×` speed and `1/3` VRAM.
 
+### 5. Phase E · Heterogeneous Cross-Model Oracle Verification (`v0.4.0-beta.1`, `CrossOracle12`, Commit `ec2dc48`)
+
+> **3-way blind protocol**: 12 fresh high-difficulty multi-file tasks (`co_01_*`..`co_12_*`, `0` overlap with `Hard16` and `HeldOut50`) authored by one model family (`gpt-6.2-astra`), 96 blind spec-only oracles (`8`/task, `96/96` ground-truth reference pass, `0` rejected) authored from physically stripped public-only specs by a second model family (`claude-fable-5-2`), and evaluated on a third model family (`Qwen4-35B-A3B IQ3_XXS`, 16 GB). **Raw artifacts**: [`outputs/cross_oracle12_claude_oracles.json`](outputs/cross_oracle12_claude_oracles.json) · [`outputs/qwen4_iq3_cross_oracle12_hetero_eval.json`](outputs/qwen4_iq3_cross_oracle12_hetero_eval.json).
+
+| Arm (`n=12`, `16 GB IQ3_XXS`) | Hidden Pass | Gain vs Auto-Salvage (`b/c`) | Passing-Anchor False Alarms | `public_ok=True` Failures Detected | Mean Local Wall-Time (`vs Anchor`) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `A_anchor` Strict | `8/12 (66.7%)` | — | — | — | `66.3s` (`1.00×`) |
+| `v0.3.0` `A_anchor + Auto-Salvage` | `9/12 (75.0%)` | baseline (`+1` vs strict) | — | — | `66.3s` (`1.00×`) |
+| Same-Model Self-Oracle Control | *(diagnostic)* | — | **`7/9 (77.8%)`** | **`0/2`** *(missed `co_01`, `co_11`)* | — |
+| **`v0.4.0-beta.1` Hetero Cross-Oracle K-Plan** | **`12/12 (100.0%)`** | **`+3 / 0` (`+25.0 pp`)** | **`0/9 (0.0%)`** *(McNemar `p=0.0156`, Fisher `p=0.00226`)* | **`2/2`** *(caught & rescued `co_01`, `co_11`)* | **`106.1s` (`1.60×`)** |
+
+- **Disclosures**: `CrossOracle12` is a small sample (`n=12`), so `3/3` rescues yield two-sided McNemar `p=0.25` (hence the `v0.4.0-beta.1` preview label). The `1.60×` figure covers local student GPU wall-time only; one-time external oracle synthesis cost is separate.
+
 ---
 
 ## Contributing
 
-**FLoTriS** is currently at `v0.3.0` (see [CHANGELOG.md](CHANGELOG.md)). Real-world benchmark reports, bug reports, and pull requests are welcome.
+**FLoTriS** is currently at `v0.4.0-beta.1` (`0.4.0b1`, with stable `v0.3.0` tagged on `main`; see [CHANGELOG.md](CHANGELOG.md)). Real-world benchmark reports, bug reports, and pull requests are welcome.
 
 ### Priority Areas
 1. **Cross-Hardware & Quantization Reports**: Throughput, accuracy, and memory measurements on `UD-Q4_K_XL`, `IQ2_XS`, or single-GPU setups (`RTX 4090/5090`, `RTX PRO 6000`, `A100/H100/H200`).

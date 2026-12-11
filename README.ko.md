@@ -13,7 +13,7 @@
   OpenAI 호환 정책 프록시(<code>flotris-proxy</code>)와 Python·JavaScript 저장소용 격리 패치 검증·수리 하네스(<code>flotris-apex</code>)를 제공합니다. 루프형 <code>Qwen 3.8</code>과 비루프 OpenAI 호환 백엔드 모두에서 동작합니다.
 </p>
 
-<p align="center"><code>v0.3.0</code> · 모델 특화 어댑터 분리 &amp; 블라인드 <code>HeldOut50</code> 검증</p>
+<p align="center"><code>v0.4.0-beta.1</code> (<code>0.4.0b1</code>) · 이종 모델 교차 오라클 프리뷰 &amp; 1.00× <code>Auto-Salvage</code></p>
 
 <p align="center">
   Built by <strong>Serio</strong> · Powered by
@@ -24,10 +24,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.3.0-1f6feb?style=flat-square" alt="버전 v0.3.0">
-  <img src="https://img.shields.io/badge/Auto--Salvage%20(n%3D66%20%ED%86%B5%ED%95%A9)-%2B18.2%20pp%20(p%3D0.00049%2C%201.00%C3%97)-2ea043?style=flat-square" alt="Auto-Salvage 통합 n=66: +18.2 pp, p=0.00049, 1.00x 비용">
+  <img src="https://img.shields.io/badge/Version-v0.4.0--beta.1-1f6feb?style=flat-square" alt="버전 v0.4.0-beta.1">
+  <img src="https://img.shields.io/badge/Auto--Salvage%20(n%3D78%20%ED%86%B5%ED%95%A9)-%2B16.7%20pp%20(p%3D0.00024%2C%201.00%C3%97)-2ea043?style=flat-square" alt="Auto-Salvage 통합 n=78: +16.7 pp, p=0.00024, 1.00x 비용">
+  <img src="https://img.shields.io/badge/Hetero%20Oracle%20(CrossOracle12)-9%2F12%20%E2%86%92%2012%2F12%20(0%25%20FA)-2ea043?style=flat-square" alt="이종 교차 오라클 CrossOracle12: 9/12에서 12/12, 오탐 0%">
   <img src="https://img.shields.io/badge/Blind%20HeldOut50%20(16GB%20IQ3__XXS)-36%2F50%20%E2%86%92%2044%2F50%20(88%25)-2ea043?style=flat-square" alt="블라인드 HeldOut50 16GB IQ3_XXS: 36/50에서 44/50 (88%)">
-  <img src="https://img.shields.io/badge/Verify%20%26%20Repair%20Harness%20(Py%20%2B%20JS)-Run%201%2010%2F10-2ea043?style=flat-square" alt="격리 다언어 검증·수리 하네스: Run 1 10/10">
   <img src="https://img.shields.io/badge/BackendCapabilities-0%20protocol%20errors%20(non--looped%20Qwen4)-8957e5?style=flat-square" alt="BackendCapabilities: 비루프 Qwen4 프로토콜 오류 0건">
   <img src="https://img.shields.io/badge/Same--Model%20Self--Oracle%20K--Plan-%EC%8B%A4%ED%97%98%20%EA%B2%A9%EB%A6%AC%20(b%3D0%2C%20c%3D0)-d29922?style=flat-square" alt="동일 모델 자기오라클 K-Plan: HeldOut50 b=0, c=0으로 실험 격리">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-d29922?style=flat-square" alt="라이선스: Apache-2.0"></a>
@@ -52,7 +52,8 @@
 | 주장 | 근거 | 원자료 |
 | --- | --- | --- |
 | **격리 다언어 검증·수리 하네스** (Python `pytest` + JavaScript `node --test`) | `Run 1`: 픽스처 후보에서 히든 테스트 `10/10` 통과 (앵커 `1/10`, 후보군 오라클 `6/10`), 역전 `0` | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
-| **Auto-Salvage (0-비용 턴 한도 구제)** | 블라인드 `HeldOut50` (16 GB `Qwen4 IQ3_XXS`): `36/50 → 44/50 (88.0%)`, `b=8, c=0`, `p=0.0078`, 비용 `1.00×`; `Hard16` 통합 (`n=66`): `42/66 → 54/66 (+18.2 pp, p=0.00049)` | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) · [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **Auto-Salvage (0-비용 턴 한도 구제)** | 블라인드 `HeldOut50` (16 GB `Qwen4 IQ3_XXS`): `36/50 → 44/50 (88.0%)`, `b=8, c=0`, `p=0.0078`, 비용 `1.00×`; `Hard16 + HeldOut50 + CrossOracle12` 통합 (`n=78`): `50/78 → 63/78 (+16.7 pp, p=0.00024)` | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) · [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **이종 모델 교차 오라클 (`v0.4.0-beta.1`)** | 블라인드 `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`): `Auto-Salvage 9/12` → **`12/12 (100%)`** (`b=3, c=0`, 로컬 GPU `1.60×`), 정답 9문항 오탐 `7/9 (77.8%) → 0/9 (0.0%)` (Fisher `p=0.00226`) | [`qwen4_iq3_cross_oracle12_hetero_eval.json`](outputs/qwen4_iq3_cross_oracle12_hetero_eval.json) |
 | **3비트 16 GB vs 8비트 48 GB 교차 재현** | `HeldOut50` `ho_01..21` 동일 대조: 3비트 `IQ3_XXS` `18/21 (85.7%)` = 8비트 `UD-Q8_K_XL` `18/21 (85.7%)` (`p=1.0`), 앵커 속도 `2.85×` | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
 | **AST 하드코딩 방지 게이트** | `arc191_c`에서 승격된 CEGIS 수리의 4항목 룩업 테이블 탐지 (`rejected_hardcoding_overfit`) | [`stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json) |
 | **모델 비의존 `BackendCapabilities`** | 비루프 `Qwen4-35B-A3B`에서 프로토콜 오류 `0`건 (`loop_passes` 미전송, 두 실행 합계 LLM 호출 `93`회) | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
@@ -95,6 +96,10 @@ flotris-apex \
 - **확증 편향 없는 독립 반례 검증**: 반례·메타모픽 테스트 생성기에는 후보 패치를 노출하지 않고 이슈/명세와 수정 전 저장소만 제공합니다. 모든 후보가 실패한 테스트는 CodeT 필터로 폐기합니다.
 - **Strict Pareto CEGIS + 만장일치 실패 구제 + 하드코딩 방지 게이트**: **공개 테스트 통과 + 회귀 0건 + 통과 수 엄격 증가**를 모두 만족하고 실패 테스트 리터럴을 외워 넣지 않은 수리만 승격합니다.
 - **실험적 기능 · 다후보 선택**: 한 서버에서 요청 파라미터만 바꿔 최대 3후보(`A_base`, `B_*`, `C_diverse`)를 만들고, 동점이면 Differential 동점 해소가 **동점 후보 전원**을 같은 Differential 테스트로 평가합니다. 번들 실행에서 `A_base + Auto-Salvage` 대비 순증은 `+0`입니다(위 표 참고).
+
+**`v0.4.0-beta.1` 변경 사항 (이종 모델 교차 오라클 프리뷰):**
+- **`flotris-hetero` CLI 및 런타임 외부 오라클 합성** (`fn_adapter/flotris_hetero.py`): `hidden_test`와 `reference_edits`를 물리적으로 제거한 public-only 명세만으로 외부 OpenAI 호환 모델(`--oracle-base-url`, `--oracle-model`, `--oracle-api-key-env`) 또는 봉인 번들(`--oracle-bundle`)에서 스펙 오라클을 생성·주입하고, AST 위생 필터(`core`·OS/네트워크 import 및 `open`/`eval`/`exec` 차단)와 `Ledger` 별도 비용 계측(`hetero_oracle_synth`)을 적용한다.
+- **동일 모델 상관 맹점 돌파**: 블라인드 `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`)에서 오라클 정보원만 이종 모델로 분리하자 정답 9문항 오탐이 `7/9 (77.8%) → 0/9 (0.0%)`(`p=0.00226`)로 사라졌고, 실패 3문항을 모두 구출했다(`9/12 → 12/12`, 역전 `0`, 로컬 GPU `1.60×`).
 
 **`v0.3.0` 변경 사항 (모델 특화 분리 및 삭제 규칙 집행):**
 - **어댑터 모듈 분리**: 공용 커널 `fn_adapter/flotris_core.py`(`CounterexamplePacket <= 2048 B`, `Ledger`, `AtomicCheckpoint`), 루프형 `Qwen 3.8` 단계 경계 제어기 `fn_adapter/flotris_q38.py`(`StageBoundaryDepthController`, `StateEpoch`), 비루프 `Qwen4` 어댑터 `fn_adapter/flotris_q4.py`로 완전 격리(AST import 테스트로 상호 의존성 차단).
@@ -339,11 +344,24 @@ flotris-proxy \
 - **자기오라클 K-Plan 격리 사유**: `HeldOut50`에서 총 `34/50` 문항이 에스컬레이션되었으나, 그중 **`28/34 (82.4%)`가 이미 히든 테스트를 통과한 정답 코드에 대한 자기 오라클 오탐**이었다. Strict Pareto + `min_pareto_gain=2`로 역전은 `0`건으로 막았지만, 실제 실패 6문항(`ho_04`, `ho_11`, `ho_18`, `ho_24`, `ho_28`, `ho_37`) 중 동일 모델 반례로 구출된 문항은 `0`건이었다.
 - **양자화 동률 재현**: 동일한 `ho_01..21` 21문항에서 3비트 `IQ3_XXS`(`18/21`, 앵커 평균 `68.6s`)와 8비트 `UD-Q8_K_XL`(`18/21`, 앵커 평균 `195.9s`)이 정확히 동률(`p=1.0`, `ho_05` vs `ho_18` 1건씩 상쇄)이었고, 3비트 쪽이 `2.85×` 빠르고 VRAM을 1/3만 사용했다.
 
+### 5. Phase E · 이종 모델 교차 오라클 검증 (`v0.4.0-beta.1`, `CrossOracle12`, 커밋 `ec2dc48`)
+
+> **3자 완전 블라인드 규약**: 제1 모델 계열(`gpt-6.2-astra`)이 `Hard16`·`HeldOut50`과 교집합 0인 고난도 멀티파일 12과제(`co_01_*`..`co_12_*`)를 출제하고, 제2 모델 계열(`claude-fable-5-2`)이 `hidden_test`와 `reference_edits`가 물리적으로 제거된 public-only 명세만으로 96개 스펙 오라클(과제당 8개, 정답 구현 기준 `96/96` 무오탐, 거부 `0`)을 작성한 뒤, 제3 모델 계열(`Qwen4-35B-A3B IQ3_XXS`, 16 GB)에서 쌍대 평가했다. **원자료**: [`outputs/cross_oracle12_claude_oracles.json`](outputs/cross_oracle12_claude_oracles.json) · [`outputs/qwen4_iq3_cross_oracle12_hetero_eval.json`](outputs/qwen4_iq3_cross_oracle12_hetero_eval.json).
+
+| 구성 (`n=12`, `16 GB IQ3_XXS`) | 히든 통과 | Auto-Salvage 대비 (`b/c`) | 정답 앵커 오탐률 | `public_ok=True` 숨은 실패 탐지 | 로컬 평균 시간 (`vs 앵커`) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `A_anchor` Strict | `8/12 (66.7%)` | — | — | — | `66.3s` (`1.00×`) |
+| `v0.3.0` `A_anchor + Auto-Salvage` | `9/12 (75.0%)` | 기준선 (Strict 대비 `+1`) | — | — | `66.3s` (`1.00×`) |
+| 동일 모델 자기오라클 대조군 | *(진단용)* | — | **`7/9 (77.8%)`** | **`0/2`** *(`co_01`, `co_11` 미탐)* | — |
+| **`v0.4.0-beta.1` 이종 교차 오라클 K-Plan** | **`12/12 (100.0%)`** | **`+3 / 0` (`+25.0 pp`)** | **`0/9 (0.0%)`** *(McNemar `p=0.0156`, Fisher `p=0.00226`)* | **`2/2`** *(`co_01`, `co_11` 탐지·구출)* | **`106.1s` (`1.60×`)** |
+
+- **한계 공시**: `CrossOracle12`는 `n=12` 소표본이므로 실패 `3/3` 전원 구출의 양측 McNemar `p=0.25`다(따라서 정식 대신 `v0.4.0-beta.1` 라벨 부여). `1.60×` 오버헤드는 로컬 피평가 GPU 시간 기준이며, 외부 오라클 1회 생성 비용은 별도다.
+
 ---
 
 ## 기여 안내
 
-**FLoTriS**는 현재 `v0.3.0` 단계이며([CHANGELOG.md](CHANGELOG.md)), 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
+**FLoTriS**는 현재 `v0.4.0-beta.1` (`0.4.0b1`, 안정판 `v0.3.0`은 `main` 태그 완료; [CHANGELOG.md](CHANGELOG.md)) 단계이며, 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
 
 ### 우선 환영하는 기여 분야
 1. **다양한 하드웨어 · 양자화 검증 리포트**: `IQ3_S` 외 `UD-Q4_K_XL`, `IQ2_XS` 및 단일 GPU(`RTX 4090/5090`, `RTX PRO 6000`, `A100/H100/H200`)에서의 속도·정확도·메모리 실측 공유.

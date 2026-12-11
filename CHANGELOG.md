@@ -4,6 +4,33 @@ All notable changes to **FLoTriS** are documented here. Every benchmark number b
 
 ---
 
+## [0.4.0-beta.1] — 2026-12-11
+
+Preview beta (`pyproject.toml` version `0.4.0b1`) introducing **Heterogeneous Cross-Model Oracle Verification** (`flotris-hetero` / `fn_adapter/flotris_hetero.py`), breaking the same-model self-oracle blind spot diagnosed in `v0.3.0`.
+
+### Added
+- **Heterogeneous Cross-Model Oracle Verification (`flotris-hetero`)** (`fn_adapter/flotris_hetero.py`):
+  - `export_public_only_specs()`: physically strips `hidden_test` and `reference_edits` before oracle synthesis.
+  - `synthesize_heterogeneous_oracle_via_http()` & `generate_oracle_bundle_via_http()`: synthesizes blind spec-only pytest oracles at runtime from any external OpenAI-compatible model endpoint (`--oracle-base-url`, `--oracle-model`, `--oracle-api-key-env`), passes them through `BackendCapabilities`, filters every function with an AST hygiene gate (blocking private `core` imports, OS/network imports, and `open`/`eval`/`exec`/`compile`), and records external oracle latency/tokens under `Ledger` stage `"hetero_oracle_synth"`.
+  - Pre-sealed bundle mode (`--oracle-bundle`) and CLI entry point `flotris-hetero = "fn_adapter.flotris_hetero:main"`.
+- **Blind `CrossOracle12` 12-task high-difficulty benchmark** (`fn_adapter/bench_cross_oracle12.py`, `0` overlap with `Hard16` and `HeldOut50`, `24/24` starter public failures, `60/60` reference passes) plus a blind 96-test cross-model oracle bundle ([`outputs/cross_oracle12_claude_oracles.json`](outputs/cross_oracle12_claude_oracles.json), `96/96` ground-truth reference pass, `0` false alarms, `0` rejected).
+
+### Verification
+- **`CrossOracle12` paired live eval (`Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, 16 GB, `n=12`)** ([`outputs/qwen4_iq3_cross_oracle12_hetero_eval.json`](outputs/qwen4_iq3_cross_oracle12_hetero_eval.json)):
+  - `A_anchor` (strict finish): `8/12 (66.7%)`.
+  - `A_anchor + Auto-Salvage` (`v0.3.0` default, `1.00×`): `9/12 (75.0%)`, mean `66.33s`.
+  - **`v0.4.0` Heterogeneous Cross-Model Oracle K-Plan**: **`12/12 (100.0%)`** (`+3` rescues over Auto-Salvage: `co_01_min_cost_max_flow`, `co_03_myers_diff_3way_merge`, `co_11_tar_ustar_codec`; `0` reversals; `1.60×` student GPU wall-time, mean `106.14s`).
+  - **False-alarm & blind-spot head-to-head on the exact same 12 tasks**:
+    - On the 9 passing anchor tasks: same-model self-oracle triggered false alarms on `7/9 (77.8%)` vs. heterogeneous oracle `0/9 (0.0%)` (paired McNemar `p = 0.0156`, two-sided Fisher exact `p = 0.00226`).
+    - On the 2 `public_ok=True` hidden failures (`co_01`, `co_11`): same-model self-oracle scored `12/12` and `10/10` (`0/2` detected) due to correlated blind spots, while the heterogeneous oracle detected and rescued `2/2`.
+- **Pooled `Auto-Salvage` (`Hard16` + `HeldOut50` + `CrossOracle12`, `n=78`, `IQ3_XXS 16 GB`)**: `50/78 (64.1%) → 63/78 (80.8%)`, `+13` tasks (`+16.7 pp`), `0` reversals, exact two-sided McNemar **`p = 0.00024`**, `1.00×` GPU cost.
+
+### Known limitations
+- `CrossOracle12` is a small sample (`n=12`); rescuing all `3/3` failures gives two-sided McNemar `p = 0.25`. This release therefore carries the `beta.1` label pending larger-`n` validation.
+- The `1.60×` wall-time overhead measures local student GPU time only; one-time external oracle synthesis cost is separate (recorded under `hetero_oracle_synth` when run live via `--oracle-base-url`).
+
+---
+
 ## [0.3.0] — 2026-12-11
 
 `v0.3.0` separates FLoTriS into model-specialized adapter modules, introduces the uncontaminated blind `HeldOut50` multi-file agent benchmark, statistically confirms the zero-overhead `Auto-Salvage` gain across `n=66` tasks (`p = 0.00049`), and enforces a strict deletion rule against same-model self-oracle K-Plan escalation after it showed `+0` net gain at `3.33×` cost.

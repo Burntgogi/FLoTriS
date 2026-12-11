@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flotris"
-version = "0.3.0"
+version = "0.4.0b1"
 description = "FLoTriS — Tri-Stage Loop-Shift Proxy & Model-Agnostic Multi-Language APEX Verification Harness"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -35,6 +35,7 @@ train = [
 flotris-proxy = "fn_adapter.proxy_server:main"
 flotris-apex = "fn_adapter.repo_apex:main"
 flotris-bench = "fn_adapter.upstream_bench_runner:main"
+flotris-hetero = "fn_adapter.flotris_hetero:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
