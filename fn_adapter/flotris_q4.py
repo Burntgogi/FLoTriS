@@ -1032,6 +1032,8 @@ def run_q4_oracle_gated_kplan(
         "chosen": best_name,
         "edits": best_edits,
         "public_ok": best_pub,
+        "anchor_edits": dict(a_edits),
+        "anchor_public_ok": a_pub,
         "escalated": escalated,
         "reason": reason,
         "oracle_passed": best_verdict.passed_count,

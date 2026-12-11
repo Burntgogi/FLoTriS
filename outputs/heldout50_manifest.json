@@ -1,0 +1,361 @@
+{
+  "suite": "HeldOut50",
+  "version": "1.0",
+  "count": 50,
+  "hard16_overlap": 0,
+  "frozen_solver_commit": "2fc13dd",
+  "item_ids_sha256": "b9565f4dfe9ce63cbbf169f0e74b9485e7ffd329ca493573cb36f84dca48f5a3",
+  "suite_sha256": "e543a2f6d4d9c2a14adc30a387446c7890ef9ebed75469cdd3b9665206b5a065",
+  "tasks": [
+    {
+      "index": 0,
+      "task_id": "ho_01_dinic_min_cut",
+      "public_test_count": 2,
+      "hidden_test_count": 4,
+      "sha256": "0bbca456d0801f2be8a262b758331dee85501ff9874884f822800e67cea3dd2f"
+    },
+    {
+      "index": 1,
+      "task_id": "ho_02_hungarian_min_assign",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "ddacc1373a1b3b7bf9535a334624b44f5e0a2c4c7fafb000f8a6e0de0f876452"
+    },
+    {
+      "index": 2,
+      "task_id": "ho_03_tarjan_bridges_bcc",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "35a43c4ec28bd9eaba51282f14d34aa193b01aa0ee5cde46dbe1ba50fcea9470"
+    },
+    {
+      "index": 3,
+      "task_id": "ho_04_edmonds_arborescence",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "7cbaee800043d1c73ec2e5be7f651154e3d6959b7ecf7a3064c53f0620debdf6"
+    },
+    {
+      "index": 4,
+      "task_id": "ho_05_eulerian_trail_lex",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "5ea17f8649be4f6af026918420130ff7e311484c3f1be53b80bcf2f11eb3533e"
+    },
+    {
+      "index": 5,
+      "task_id": "ho_06_aho_corasick_overlap",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "4048316147b17d86097ad6f178b06229e167bfba501f936e7280e1ca6a0999c1"
+    },
+    {
+      "index": 6,
+      "task_id": "ho_07_suffix_array_lcp",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "f1cf7a2ec2a8f842d60c6ffca0806969ca044793643cd9d47922412e393f1408"
+    },
+    {
+      "index": 7,
+      "task_id": "ho_08_z_algorithm_period",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "d0d372c9549bed61a8c6ce75ae1efb61d1c998b102c9e3c2c02ea455589a9b60"
+    },
+    {
+      "index": 8,
+      "task_id": "ho_09_shunting_yard_ast",
+      "public_test_count": 3,
+      "hidden_test_count": 4,
+      "sha256": "e9e6c81775859b0918e2eb919e916645f19ef795439e32df5902b788148dff38"
+    },
+    {
+      "index": 9,
+      "task_id": "ho_10_toposort_lex_kahn",
+      "public_test_count": 2,
+      "hidden_test_count": 4,
+      "sha256": "b278aed714552454ac1c7c493be4188179c2e6d5eb51c91e22f53ee39b113dd0"
+    },
+    {
+      "index": 10,
+      "task_id": "ho_11_treap_implicit_rope",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "da8c2820bf8eabb23726a7e518fde37ebacd1f264fdb301393e040f78418fed7"
+    },
+    {
+      "index": 11,
+      "task_id": "ho_12_segment_tree_lazy",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "32b3ce1a7eff20e8d1efa79d7cef0ce95c1ee726f2426a2f36d49383d061541e"
+    },
+    {
+      "index": 12,
+      "task_id": "ho_13_fenwick_order_stat",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "0f5c7c78f38589cd390840bceb232328bb450d5241e5305af1fbd53fce2538df"
+    },
+    {
+      "index": 13,
+      "task_id": "ho_14_dsu_rollback_bipartite",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "0bbc53e776295eaf473ae5b0ca5b24a3f76740c0a23f11364f9e6bf38dda4d13"
+    },
+    {
+      "index": 14,
+      "task_id": "ho_15_lca_binary_lifting",
+      "public_test_count": 2,
+      "hidden_test_count": 4,
+      "sha256": "efccd53dbced3cff7acf0f5300bced9de2ce85cf867d613414c210a2c736894a"
+    },
+    {
+      "index": 15,
+      "task_id": "ho_16_knapsack_bounded_recon",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "ca1a2b663283252f31d53702a4cf95543a334777978824760a3c1a2753eebed3"
+    },
+    {
+      "index": 16,
+      "task_id": "ho_17_lis_patience_count",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "1c4241137bd88c08074a6ad85ac6dc6ed1fbb139fb769f4870f3be7b1a6caffc"
+    },
+    {
+      "index": 17,
+      "task_id": "ho_18_damerau_osa_edit",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "7df735bbb3f05693be8571cfec925811de9977dc38998301e4e9a6507c3fdf71"
+    },
+    {
+      "index": 18,
+      "task_id": "ho_19_matrix_chain_parens",
+      "public_test_count": 3,
+      "hidden_test_count": 3,
+      "sha256": "5eda38d7d2be369111c47ed2b2ab6ddf900f86ff6409e4de9a287684f9c59cc2"
+    },
+    {
+      "index": 19,
+      "task_id": "ho_20_li_chao_convex_hull",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "47a5954c3b1f1ad432df64b5b1b4696fdaf72d2c742d5000bdeda2f3ae84e0c7"
+    },
+    {
+      "index": 20,
+      "task_id": "ho_21_2pl_deadlock_waitfor",
+      "public_test_count": 3,
+      "hidden_test_count": 4,
+      "sha256": "2216b6b850b707d69bc006f18da6c8ced29ea82c1f8306c1e37ef76a2801b905"
+    },
+    {
+      "index": 21,
+      "task_id": "ho_22_raft_leader_election",
+      "public_test_count": 3,
+      "hidden_test_count": 5,
+      "sha256": "f6fb360570448d3251e78464ae94c0b07f704c9e0758b8a982469b11e5f0b4f0"
+    },
+    {
+      "index": 22,
+      "task_id": "ho_23_vector_clock_causal",
+      "public_test_count": 3,
+      "hidden_test_count": 4,
+      "sha256": "b137e5ea04a083a8ed344a2de81b2bad8f18446f507158b4a181c298c29388e1"
+    },
+    {
+      "index": 23,
+      "task_id": "ho_24_crdt_rga_sequence",
+      "public_test_count": 3,
+      "hidden_test_count": 4,
+      "sha256": "6de5a63c5a3c000b9d58f4072ebd97edb3aef7d790a81de33b58c379bb694007"
+    },
+    {
+      "index": 24,
+      "task_id": "ho_25_priority_aging_scheduler",
+      "public_test_count": 3,
+      "hidden_test_count": 5,
+      "sha256": "52ba335a7e4b4e753ce5cb817dcc1c60cf74a5616a9ecdd75c8a008dc82d5d82"
+    },
+    {
+      "index": 25,
+      "task_id": "ho_26_huffman_canonical_codec",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "f5d32eb3bc38e7e1ee1e707069759b517f79094d0bfc4ac71a6a9f495ae16f07"
+    },
+    {
+      "index": 26,
+      "task_id": "ho_27_lz77_sliding_codec",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "48baf7a8ad32735e55f3ac19daee2789a9e981a02c3b8813771b3b5bd2a90303"
+    },
+    {
+      "index": 27,
+      "task_id": "ho_28_bwt_mtf_rle_codec",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "1c7302be150ce2ca3329d91936a4f992f71edc5137f135df14f017c565cafcee"
+    },
+    {
+      "index": 28,
+      "task_id": "ho_29_protobuf_varint_wire",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "5677221eeecdb965ce4263305640b1340eaf7b88dc6ca5281f67236fe94c0acc"
+    },
+    {
+      "index": 29,
+      "task_id": "ho_30_reed_solomon_gf256",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "334bef53e2ff7ebc63d2f63d990d27edea8c146e9695e4397c4223a86a2ff543"
+    },
+    {
+      "index": 30,
+      "task_id": "ho_31_crt_noncoprime_solver",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "9d5368ac54c876a836368d303c6ce61de1aa25b96607824dda1caa892d1bdaf7"
+    },
+    {
+      "index": 31,
+      "task_id": "ho_32_miller_rabin_pollard",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "61b2406f757a5451e4de2e456711618a19f102694a61f9ef4576f0607080a25e"
+    },
+    {
+      "index": 32,
+      "task_id": "ho_33_exact_convex_hull_2d",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "fa59862649751e3e43663acb4690fe4b0733e6f27e37c057131b1bf1a65d15df"
+    },
+    {
+      "index": 33,
+      "task_id": "ho_34_segment_intersection_sweep",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "cddca8ec2976116388ef79da942d5340ac1731da4f5156195d08304f80f9a6e1"
+    },
+    {
+      "index": 34,
+      "task_id": "ho_35_simplex_exact_lp",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "c27f11a531ecfb36a10f7fffab47527640cff4cecfb1c41e977ce7fd7781e4e1"
+    },
+    {
+      "index": 35,
+      "task_id": "ho_36_dfa_hopcroft_min",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "53000bd481e830cdd4dcf687a7e5c0bbe571f545bf271fb73aa06a180e89683f"
+    },
+    {
+      "index": 36,
+      "task_id": "ho_37_slr1_parser_builder",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "be310954acea4ad79fb21164d97759b135b3d78d69ea4ccaf819287d80102533"
+    },
+    {
+      "index": 37,
+      "task_id": "ho_38_json_patch_rfc6902",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "07536140201c6ba313c9a5a098114ee9ac0e196087d6576b942bae33dacd7a55"
+    },
+    {
+      "index": 38,
+      "task_id": "ho_39_semver_range_resolver",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "bd233ebbb029e5560af8352b0f9c496622ca5575239f58eb6a1d10f2d0101348"
+    },
+    {
+      "index": 39,
+      "task_id": "ho_40_glob_gitignore_matcher",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "ccf6ca1424e332f48675f6ae3db8b740385728971a306aa63558d453972050c7"
+    },
+    {
+      "index": 40,
+      "task_id": "ho_41_lsm_memtable_compaction",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "d3f4705cbbf7b032827757a598709ccf780cd30ea920f5bc333dc5626ce943aa"
+    },
+    {
+      "index": 41,
+      "task_id": "ho_42_wal_aries_recovery",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "86d1465f2fe3bb438cde9c4281aa33c15e0282a9d14b1e6777073f683e062637"
+    },
+    {
+      "index": 42,
+      "task_id": "ho_43_weighted_lfu_ttl_cache",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "21724ea73c38d7e2d635672cf87698d6241dfa2633212f2de635fab5a839b1c1"
+    },
+    {
+      "index": 43,
+      "task_id": "ho_44_bplus_range_index",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "436bf19d19c4ff7ed7186aea84d5711ae0f563aec905e3fc06a21d66ed9d57ad"
+    },
+    {
+      "index": 44,
+      "task_id": "ho_45_token_bucket_gcra",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "692a07a16972fce9dd0f3398afbb706960ac377f4f4577203c0b7b0a35f73481"
+    },
+    {
+      "index": 45,
+      "task_id": "ho_46_cidr_lpm_trie",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "98bb6b59f7cdfee7030be35fe6e1077d7b61397fcd374d566d24f3daf6afb916"
+    },
+    {
+      "index": 46,
+      "task_id": "ho_47_tcp_reassembly_buffer",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "d2bd962e84358e9051d4a66e57c6d727964bfef8acdf7e26beec49116f7b8167"
+    },
+    {
+      "index": 47,
+      "task_id": "ho_48_consistent_hash_ring",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "7a94bce3bec7e2bb433e7b18c52888c900a1be93535ee45002805bf1a7143704"
+    },
+    {
+      "index": 48,
+      "task_id": "ho_49_merkle_audit_proof",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "f1ad8892d9ecf866a57dba658c65458cca9dd934159b194c03e1bc175e0a2c7c"
+    },
+    {
+      "index": 49,
+      "task_id": "ho_50_ical_rrule_expander",
+      "public_test_count": 2,
+      "hidden_test_count": 3,
+      "sha256": "43285b944f16d7981b5f19bf0a67c7bec405ca823ea4990dab4b36df4f22ffa4"
+    }
+  ]
+}
