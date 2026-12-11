@@ -13,7 +13,7 @@
   OpenAI 호환 정책 프록시(<code>flotris-proxy</code>)와 Python·JavaScript 저장소용 격리 패치 검증·수리 하네스(<code>flotris-apex</code>)를 제공합니다. 루프형 <code>Qwen 3.8</code>과 비루프 OpenAI 호환 백엔드 모두에서 동작합니다.
 </p>
 
-<p align="center"><code>v0.4.0-beta.1</code> (<code>0.4.0b1</code>) · 이종 모델 교차 오라클 프리뷰 &amp; 1.00× <code>Auto-Salvage</code></p>
+<p align="center"><code>v0.4.0-beta.2</code> (<code>0.4.0b2</code>) · 보안 감사 하드닝, 수치 정정 &amp; 이종 오라클 프리뷰</p>
 
 <p align="center">
   Built by <strong>Serio</strong> · Powered by
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.4.0--beta.1-1f6feb?style=flat-square" alt="버전 v0.4.0-beta.1">
+  <img src="https://img.shields.io/badge/Version-v0.4.0--beta.2-1f6feb?style=flat-square" alt="버전 v0.4.0-beta.2">
   <img src="https://img.shields.io/badge/Auto--Salvage%20(n%3D78%20%ED%86%B5%ED%95%A9)-%2B16.7%20pp%20(p%3D0.00024%2C%201.00%C3%97)-2ea043?style=flat-square" alt="Auto-Salvage 통합 n=78: +16.7 pp, p=0.00024, 1.00x 비용">
   <img src="https://img.shields.io/badge/Hetero%20Oracle%20(CrossOracle12)-9%2F12%20%E2%86%92%2012%2F12%20(0%25%20FA)-2ea043?style=flat-square" alt="이종 교차 오라클 CrossOracle12: 9/12에서 12/12, 오탐 0%">
   <img src="https://img.shields.io/badge/Blind%20HeldOut50%20(16GB%20IQ3__XXS)-36%2F50%20%E2%86%92%2044%2F50%20(88%25)-2ea043?style=flat-square" alt="블라인드 HeldOut50 16GB IQ3_XXS: 36/50에서 44/50 (88%)">
@@ -53,8 +53,8 @@
 | --- | --- | --- |
 | **격리 다언어 검증·수리 하네스** (Python `pytest` + JavaScript `node --test`) | `Run 1`: 픽스처 후보에서 히든 테스트 `10/10` 통과 (앵커 `1/10`, 후보군 오라클 `6/10`), 역전 `0` | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
 | **Auto-Salvage (0-비용 턴 한도 구제)** | 블라인드 `HeldOut50` (16 GB `Qwen4 IQ3_XXS`): `36/50 → 44/50 (88.0%)`, `b=8, c=0`, `p=0.0078`, 비용 `1.00×`; `Hard16 + HeldOut50 + CrossOracle12` 통합 (`n=78`): `50/78 → 63/78 (+16.7 pp, p=0.00024)` | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) · [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
-| **이종 모델 교차 오라클 (`v0.4.0-beta.1`)** | 블라인드 `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`): `Auto-Salvage 9/12` → **`12/12 (100%)`** (`b=3, c=0`, 로컬 GPU `1.60×`), 정답 9문항 오탐 `7/9 (77.8%) → 0/9 (0.0%)` (Fisher `p=0.00226`) | [`qwen4_iq3_cross_oracle12_hetero_eval.json`](outputs/qwen4_iq3_cross_oracle12_hetero_eval.json) |
-| **3비트 16 GB vs 8비트 48 GB 교차 재현** | `HeldOut50` `ho_01..21` 동일 대조: 3비트 `IQ3_XXS` `18/21 (85.7%)` = 8비트 `UD-Q8_K_XL` `18/21 (85.7%)` (`p=1.0`), 앵커 속도 `2.85×` | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
+| **이종 모델 교차 오라클 (`v0.4.0-beta.2`)** | 블라인드 `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`): `Auto-Salvage 9/12` → **`12/12 (100%)`** (`b=3, c=0`, `p=0.25`, 로컬 GPU `1.60×`), 정답 9문항 오탐 `7/9 (77.8%) → 0/9 (0.0%)` (쌍대 McNemar `p=0.015625`) | [`qwen4_iq3_cross_oracle12_hetero_eval.json`](outputs/qwen4_iq3_cross_oracle12_hetero_eval.json) |
+| **3비트 16 GB vs 8비트 48 GB 교차 재현** | 서로 다른 GPU 장비에서 `HeldOut50` `ho_01..21` 동일 21문항 대조: 3비트 `IQ3_XXS` `18/21 (85.7%)` = 8비트 `UD-Q8_K_XL` `18/21 (85.7%)` (`p=1.0`, `ho_05`/`ho_18` 1문항씩 교차 승패), 동일 21문항 앵커 평균 `63.56s` vs `195.85s` (`3.08×`) | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
 | **AST 하드코딩 방지 게이트** | `arc191_c`에서 승격된 CEGIS 수리의 4항목 룩업 테이블 탐지 (`rejected_hardcoding_overfit`) | [`stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json) |
 | **모델 비의존 `BackendCapabilities`** | 비루프 `Qwen4-35B-A3B`에서 프로토콜 오류 `0`건 (`loop_passes` 미전송, 두 실행 합계 LLM 호출 `93`회) | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
 | **원본 저장소 수정 `0`건** | 두 라이브 실행 모두 `10/10` 저장소 무수정, 모든 검사는 임시 복사본에서 실행 | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
@@ -97,9 +97,15 @@ flotris-apex \
 - **Strict Pareto CEGIS + 만장일치 실패 구제 + 하드코딩 방지 게이트**: **공개 테스트 통과 + 회귀 0건 + 통과 수 엄격 증가**를 모두 만족하고 실패 테스트 리터럴을 외워 넣지 않은 수리만 승격합니다.
 - **실험적 기능 · 다후보 선택**: 한 서버에서 요청 파라미터만 바꿔 최대 3후보(`A_base`, `B_*`, `C_diverse`)를 만들고, 동점이면 Differential 동점 해소가 **동점 후보 전원**을 같은 Differential 테스트로 평가합니다. 번들 실행에서 `A_base + Auto-Salvage` 대비 순증은 `+0`입니다(위 표 참고).
 
+**`v0.4.0-beta.2` 변경 사항 (보안 감사 하드닝 및 수치 정정):**
+- **프록시 외부 바인딩 인증·경로·크기 하드닝** (`proxy_server.py`): 비-루프백 `--host` 바인딩 시 `$FLOTRIS_PROXY_TOKEN` 미설정이면 기동을 거부(fail-closed, exit `2`)하고, 일반 `/v1/*` 경로에도 Bearer 인증을 강제(클라이언트 프록시 토큰은 업스트림에 미전달), 경로 화이트리스트(`/v1/*`, `/health`, `/models`, `/fn-proxy/*`)와 일반 POST 본문 크기 상한(기본 `32 MiB`)을 적용한다.
+- **`LiveCodeBench` 무실행 디코더 + 리비전 핀닝** (`upstream_bench_runner.py`, `lcb_regrade.py`): `pickle.loads`를 완전히 제거하고 순수 원시 데이터만 해석하는 `pickletools.genops` 파서(`GLOBAL`/`REDUCE`/`BUILD`/`NEWOBJ` 전면 거부) + `64 MiB` zlib 압축 해제 상한으로 교체했으며, `livecodebench/code_generation_lite`를 커밋 `0fe84c3912ea0c4d4a78037083943e8f0c4dd505`로 고정했다.
+- **무결성 검증 및 Python 3.11 리다이렉트 보호**: `load_oracle_bundle`의 `bundle_sha256` fail-closed 재검증(`--expected-bundle-sha256` 지원), Colab Drive 캐시 `.sha256` 대조, 인증 요청용 `safe_urlopen` (`http_security.py` — 교차 호스트 리다이렉트 시 `Authorization` 헤더 전달 차단), GitHub Actions 커밋 SHA 핀닝을 적용했다.
+- **OS 격리 경계 명시**: 임시 복사본·`shell=False`·환경변수 allowlist는 OS 샌드박스를 대체하지 않으므로, 출처가 불확실한 저장소·오라클은 `--network=none` 일회용 컨테이너/VM에서 실행해야 한다([RUNBOOK.md](RUNBOOK.md#34-os-isolation-boundary--disposable-container-execution)).
+
 **`v0.4.0-beta.1` 변경 사항 (이종 모델 교차 오라클 프리뷰):**
 - **`flotris-hetero` CLI 및 런타임 외부 오라클 합성** (`fn_adapter/flotris_hetero.py`): `hidden_test`와 `reference_edits`를 물리적으로 제거한 public-only 명세만으로 외부 OpenAI 호환 모델(`--oracle-base-url`, `--oracle-model`, `--oracle-api-key-env`) 또는 봉인 번들(`--oracle-bundle`)에서 스펙 오라클을 생성·주입하고, AST 위생 필터(`core`·OS/네트워크 import 및 `open`/`eval`/`exec` 차단)와 `Ledger` 별도 비용 계측(`hetero_oracle_synth`)을 적용한다.
-- **동일 모델 상관 맹점 돌파**: 블라인드 `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`)에서 오라클 정보원만 이종 모델로 분리하자 정답 9문항 오탐이 `7/9 (77.8%) → 0/9 (0.0%)`(`p=0.00226`)로 사라졌고, 실패 3문항을 모두 구출했다(`9/12 → 12/12`, 역전 `0`, 로컬 GPU `1.60×`).
+- **동일 모델 상관 맹점 돌파**: 블라인드 `CrossOracle12` (`n=12`, 16 GB `IQ3_XXS`)에서 오라클 정보원만 이종 모델로 분리하자 정답 9문항 오탐이 `7/9 (77.8%) → 0/9 (0.0%)`(쌍대 McNemar `p=0.015625`)로 사라졌고, 실패 3문항을 모두 구출했다(`9/12 → 12/12`, `p=0.25`, 역전 `0`, 로컬 GPU `1.60×`).
 
 **`v0.3.0` 변경 사항 (모델 특화 분리 및 삭제 규칙 집행):**
 - **어댑터 모듈 분리**: 공용 커널 `fn_adapter/flotris_core.py`(`CounterexamplePacket <= 2048 B`, `Ledger`, `AtomicCheckpoint`), 루프형 `Qwen 3.8` 단계 경계 제어기 `fn_adapter/flotris_q38.py`(`StageBoundaryDepthController`, `StateEpoch`), 비루프 `Qwen4` 어댑터 `fn_adapter/flotris_q4.py`로 완전 격리(AST import 테스트로 상호 의존성 차단).
@@ -342,7 +348,7 @@ flotris-proxy \
 | **통합 `Hard16 + HeldOut50` (`IQ3_XXS`)** | **`66/66`** | `42/66 (63.6%)` | **`54/66 (81.8%)`** | `54/66 (81.8%)` | **`+12 / 0` (`+18.2 pp`, `p = 0.00049`)** | 삭제 규칙 집행 | 통합 집계 |
 
 - **자기오라클 K-Plan 격리 사유**: `HeldOut50`에서 총 `34/50` 문항이 에스컬레이션되었으나, 그중 **`28/34 (82.4%)`가 이미 히든 테스트를 통과한 정답 코드에 대한 자기 오라클 오탐**이었다. Strict Pareto + `min_pareto_gain=2`로 역전은 `0`건으로 막았지만, 실제 실패 6문항(`ho_04`, `ho_11`, `ho_18`, `ho_24`, `ho_28`, `ho_37`) 중 동일 모델 반례로 구출된 문항은 `0`건이었다.
-- **양자화 동률 재현**: 동일한 `ho_01..21` 21문항에서 3비트 `IQ3_XXS`(`18/21`, 앵커 평균 `68.6s`)와 8비트 `UD-Q8_K_XL`(`18/21`, 앵커 평균 `195.9s`)이 정확히 동률(`p=1.0`, `ho_05` vs `ho_18` 1건씩 상쇄)이었고, 3비트 쪽이 `2.85×` 빠르고 VRAM을 1/3만 사용했다.
+- **양자화 동률 재현**: 서로 다른 GPU 장비(`RTX 3070 Ti + 3070` vs `2× RTX 3090`)에서 동일한 `ho_01..21` 21문항을 대조한 결과, 3비트 `IQ3_XXS`(`18/21`, 동일 21문항 앵커 평균 `63.56s`)와 8비트 `UD-Q8_K_XL`(`18/21`, 앵커 평균 `195.85s`)이 정확히 동률(`p=1.0`, `ho_05` IQ3 승 vs `ho_18` Q8 승)이었고, 3비트 쪽이 `3.08×` 빠르고 VRAM을 1/3만 사용했다.
 
 ### 5. Phase E · 이종 모델 교차 오라클 검증 (`v0.4.0-beta.1`, `CrossOracle12`, 커밋 `ec2dc48`)
 
@@ -353,7 +359,7 @@ flotris-proxy \
 | `A_anchor` Strict | `8/12 (66.7%)` | — | — | — | `66.3s` (`1.00×`) |
 | `v0.3.0` `A_anchor + Auto-Salvage` | `9/12 (75.0%)` | 기준선 (Strict 대비 `+1`) | — | — | `66.3s` (`1.00×`) |
 | 동일 모델 자기오라클 대조군 | *(진단용)* | — | **`7/9 (77.8%)`** | **`0/2`** *(`co_01`, `co_11` 미탐)* | — |
-| **`v0.4.0-beta.1` 이종 교차 오라클 K-Plan** | **`12/12 (100.0%)`** | **`+3 / 0` (`+25.0 pp`)** | **`0/9 (0.0%)`** *(McNemar `p=0.0156`, Fisher `p=0.00226`)* | **`2/2`** *(`co_01`, `co_11` 탐지·구출)* | **`106.1s` (`1.60×`)** |
+| **`v0.4.0-beta.1` 이종 교차 오라클 K-Plan** | **`12/12 (100.0%)`** | **`+3 / 0` (`+25.0 pp`, `p=0.25`)** | **`0/9 (0.0%)`** *(쌍대 McNemar `p=0.015625`)* | **`2/2`** *(`co_01`, `co_11` 탐지·구출)* | **`106.1s` (`1.60×`)** |
 
 - **한계 공시**: `CrossOracle12`는 `n=12` 소표본이므로 실패 `3/3` 전원 구출의 양측 McNemar `p=0.25`다(따라서 정식 대신 `v0.4.0-beta.1` 라벨 부여). `1.60×` 오버헤드는 로컬 피평가 GPU 시간 기준이며, 외부 오라클 1회 생성 비용은 별도다.
 
@@ -361,7 +367,7 @@ flotris-proxy \
 
 ## 기여 안내
 
-**FLoTriS**는 현재 `v0.4.0-beta.1` (`0.4.0b1`, 안정판 `v0.3.0`은 `main` 태그 완료; [CHANGELOG.md](CHANGELOG.md)) 단계이며, 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
+**FLoTriS**는 현재 `v0.4.0-beta.2` (`0.4.0b2`, 안정판 `v0.3.0`은 `main` 태그 완료; [CHANGELOG.md](CHANGELOG.md)) 단계이며, 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
 
 ### 우선 환영하는 기여 분야
 1. **다양한 하드웨어 · 양자화 검증 리포트**: `IQ3_S` 외 `UD-Q4_K_XL`, `IQ2_XS` 및 단일 GPU(`RTX 4090/5090`, `RTX PRO 6000`, `A100/H100/H200`)에서의 속도·정확도·메모리 실측 공유.

@@ -398,8 +398,16 @@ def load_lcb_items(dataset_path: Path, task_ids: set[str]) -> dict[str, dict[str
 
 def _default_dataset_path() -> Path:
     from huggingface_hub import hf_hub_download
+    from .upstream_bench_runner import LCB_V6_PINNED_REVISION
 
-    return Path(hf_hub_download(repo_id="livecodebench/code_generation_lite", filename="test6.jsonl", repo_type="dataset"))
+    return Path(
+        hf_hub_download(
+            repo_id="livecodebench/code_generation_lite",
+            filename="test6.jsonl",
+            repo_type="dataset",
+            revision=LCB_V6_PINNED_REVISION,
+        )
+    )
 
 
 def _sha256_file(path: Path) -> str:

@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import hmac
 import json
 import os
 import time
@@ -307,10 +308,34 @@ def build_oracle_bundle(
     }
 
 
-def load_oracle_bundle(path: Path) -> dict[str, list[tuple[str, str]]]:
-    """Load and re-validate a heterogeneous oracle bundle into `{task_id: [(name, src), ...]}`."""
+def load_oracle_bundle(
+    path: Path,
+    *,
+    expected_sha256: str | None = None,
+    verify_integrity: bool = True,
+) -> dict[str, list[tuple[str, str]]]:
+    """Load, verify SHA-256 integrity, and AST-validate a heterogeneous oracle bundle.
+
+    Fails closed when `verify_integrity=True` (default) if `bundle_sha256` is missing or does
+    not match the canonical digest of `oracles`, or if `expected_sha256` does not match.
+    """
     data = json.loads(path.read_text(encoding="utf-8"))
-    raw = data.get("oracles") or {}
+    raw = data.get("oracles")
+    if not isinstance(raw, Mapping):
+        raise ValueError("oracle bundle missing valid 'oracles' mapping")
+    computed = hashlib.sha256(
+        json.dumps(raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    recorded = str(data.get("bundle_sha256") or "").strip().lower()
+    if verify_integrity:
+        if not recorded or not hmac.compare_digest(computed, recorded):
+            raise ValueError(
+                f"oracle bundle sha256 mismatch: recorded={recorded or '<missing>'} computed={computed}"
+            )
+    if expected_sha256 is not None:
+        want = expected_sha256.strip().lower()
+        if not want or not hmac.compare_digest(computed, want):
+            raise ValueError(f"oracle bundle sha256 does not match expected={want} computed={computed}")
     out: dict[str, list[tuple[str, str]]] = {}
     for tid, items in raw.items():
         pairs: list[tuple[str, str]] = []
@@ -474,6 +499,7 @@ def run_hetero_paired_live(
     *,
     suite: str,
     oracle_bundle_path: Path | None = None,
+    expected_bundle_sha256: str | None = None,
     oracle_base_url: str | None = None,
     oracle_model: str | None = None,
     oracle_api_key: str = "",
@@ -497,7 +523,11 @@ def run_hetero_paired_live(
     if oracle_bundle_path is None and not (oracle_base_url and oracle_model):
         raise ValueError("Provide either oracle_bundle_path or both oracle_base_url and oracle_model")
     tasks = list(_load_suite_tasks(suite))
-    bundle = load_oracle_bundle(oracle_bundle_path) if oracle_bundle_path is not None else None
+    bundle = (
+        load_oracle_bundle(oracle_bundle_path, expected_sha256=expected_bundle_sha256)
+        if oracle_bundle_path is not None
+        else None
+    )
     cfg = config if config is not None else Q4KPlanConfig.external_oracle_kplan()
 
     base_root = _normalize_base_root(base_url)
@@ -653,6 +683,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--generate-bundle", type=Path, default=None, help="Synthesize & seal a blind oracle bundle via external HTTP model.")
     p.add_argument("--eval-live", action="store_true", help="Run paired live heterogeneous oracle evaluation.")
     p.add_argument("--oracle-bundle", type=Path, default=None, help="Path to sanitized oracle bundle JSON.")
+    p.add_argument("--expected-bundle-sha256", type=str, default=None, help="Optional pinned SHA-256 digest required for --oracle-bundle.")
     p.add_argument("--oracle-base-url", type=str, default="", help="External OpenAI-compatible endpoint for runtime blind oracle synthesis.")
     p.add_argument("--oracle-model", type=str, default="", help="External model id for runtime blind oracle synthesis.")
     p.add_argument("--oracle-api-key-env", type=str, default="FLOTRIS_ORACLE_API_KEY", help="Env var holding external oracle API key.")
@@ -702,6 +733,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary = run_hetero_paired_live(
             suite=args.suite,
             oracle_bundle_path=args.oracle_bundle,
+            expected_bundle_sha256=args.expected_bundle_sha256,
             oracle_base_url=args.oracle_base_url or None,
             oracle_model=args.oracle_model or None,
             oracle_api_key=oracle_api_key,

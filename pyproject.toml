@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flotris"
-version = "0.4.0b1"
+version = "0.4.0b2"
 description = "FLoTriS — Tri-Stage Loop-Shift Proxy & Model-Agnostic Multi-Language APEX Verification Harness"
 readme = "README.md"
 license = { text = "Apache-2.0" }

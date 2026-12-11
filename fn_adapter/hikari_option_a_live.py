@@ -25,6 +25,7 @@ from typing import Any
 from .adaptive_plugin import select_adaptive_controls
 from .bench_realistic import TASKS, TASKS_BY_ID, RealisticTask, _run_real_pytest
 from .eval_harness import family_clustered_relative_ci
+from .http_security import safe_urlopen
 from .option_a_harness import (
     Arm,
     BackendAccountingError,
@@ -248,7 +249,7 @@ class StrataHTTPBackend:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=max(1.0, float(timeout_s))) as resp:
+            with safe_urlopen(req, timeout=max(1.0, float(timeout_s))) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace")[:400]
@@ -315,7 +316,7 @@ def probe_thinking_controls(base_url: str, model: str, api_key: str = "") -> lis
             method="POST",
         )
         t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with safe_urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         dt = time.monotonic() - t0
         ch = data["choices"][0]

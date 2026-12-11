@@ -33,6 +33,7 @@ import argparse
 import hmac
 import http.client
 import http.server
+import ipaddress
 import json
 import os
 import secrets
@@ -48,6 +49,7 @@ from collections import OrderedDict
 from typing import Any, Dict, Optional
 
 from .backend_capabilities import KNOWN_FAMILIES, infer_backend_capabilities
+from .http_security import safe_urlopen
 from .proxy import (
     ProxyPolicyConfig, ProxyTelemetry, _apply_tool_request_policy, apply_backend_sanitization,
     apply_request_policy, enforce_omit_loop_passes, repair_arguments, repair_tool_call_arguments,
@@ -65,8 +67,47 @@ APEX_HTTP_DISABLED_ERROR = (
     "APEX HTTP verification endpoints are disabled by default; start proxy with --enable-apex-http"
 )
 DEFAULT_APEX_TOKEN_ENV = "FLOTRIS_APEX_TOKEN"
+DEFAULT_PROXY_TOKEN_ENV = "FLOTRIS_PROXY_TOKEN"
 APEX_MAX_REQUEST_BYTES = 16 << 20  # 16 MiB cap on APEX request bodies (HTTP 413 beyond it)
+PROXY_MAX_REQUEST_BYTES = 32 << 20  # 32 MiB default cap on general proxy request bodies
 UPSTREAM_TIMEOUT_S = 600.0
+ALLOWED_EXACT_PROXY_PATHS = frozenset({
+    "/health",
+    "/models",
+    "/chat/completions",
+    "/fn-proxy/stats",
+    *APEX_HTTP_PATHS,
+})
+ALLOWED_PROXY_PREFIXES = ("/v1/", "/fn-proxy/raw/")
+
+
+def is_loopback_host(host: str) -> bool:
+    """True only for loopback bind addresses (`127.0.0.1`, `::1`, `localhost`, `127.x.y.z`)."""
+    h = (host or "").strip().lower()
+    if h == "localhost":
+        return True
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_proxy_path(raw_path: str) -> tuple[bool, str]:
+    """Validate and allowlist proxy request paths before forwarding to upstream."""
+    if not raw_path or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):
+        return False, "invalid_path"
+    parts = urllib.parse.urlsplit(raw_path)
+    if parts.scheme or parts.netloc:
+        return False, "invalid_path"
+    route = parts.path
+    decoded = urllib.parse.unquote(route)
+    if any(seg == ".." for seg in route.split("/")) or any(seg == ".." for seg in decoded.split("/")):
+        return False, "invalid_path"
+    if route in ALLOWED_EXACT_PROXY_PATHS or any(route.startswith(p) for p in ALLOWED_PROXY_PREFIXES):
+        return True, route
+    return False, "disallowed_path"
 
 
 def _is_timeout_error(exc: BaseException) -> bool:
@@ -221,6 +262,13 @@ class ProxyState:
             if not self.apex_auth_token:
                 self.apex_auth_token = secrets.token_urlsafe(32)
                 self.apex_auth_token_generated = True
+        # General proxy auth: mandatory when binding non-loopback or when explicitly enabled.
+        self.require_proxy_auth = bool(policy.require_proxy_auth)
+        self.proxy_auth_token = (policy.proxy_auth_token or "").strip()
+        self.proxy_auth_token_generated = False
+        if self.require_proxy_auth and not self.proxy_auth_token:
+            self.proxy_auth_token = secrets.token_urlsafe(32)
+            self.proxy_auth_token_generated = True
         self.raw_requests = OrderedDict()
         self.raw_bytes = 0
         self.lock = threading.Lock()
@@ -313,14 +361,36 @@ def make_handler(state: ProxyState):
             self.end_headers()
             self.wfile.write(body)
 
+        def _proxy_authorized(self, *, close_on_fail: bool = False) -> bool:
+            if not state.require_proxy_auth:
+                return True
+            auth = (self.headers.get("Authorization") or "").strip()
+            scheme, _, token = auth.partition(" ")
+            if scheme.lower() != "bearer" or not token or not hmac.compare_digest(token.strip(), state.proxy_auth_token):
+                self._send_json(
+                    401,
+                    {"error": "missing or invalid proxy Bearer token"},
+                    close=close_on_fail,
+                    extra_headers={"WWW-Authenticate": "Bearer"},
+                )
+                return False
+            return True
+
         def do_GET(self) -> None:
-            if self.path == "/fn-proxy/stats":
+            ok_path, route_or_err = validate_proxy_path(self.path)
+            if not ok_path:
+                code = 400 if route_or_err == "invalid_path" else 404
+                self._send_json(code, {"error": f"proxy path rejected: {route_or_err}"})
+                return
+            if route_or_err != "/health" and not self._proxy_authorized():
+                return
+            if route_or_err == "/fn-proxy/stats":
                 with state.lock:
                     snap = dict(state.stats)
                 self._send_json(200, {"status": "ok", "upstream": state.upstream_url, "stats": snap})
                 return
-            if self.path.startswith("/fn-proxy/raw/"):
-                handle = self.path.split("/fn-proxy/raw/", 1)[1].strip()
+            if route_or_err.startswith("/fn-proxy/raw/"):
+                handle = route_or_err.split("/fn-proxy/raw/", 1)[1].strip()
                 raw = state.read_raw(self.headers.get(RAW_HEADER), handle)
                 if raw is None:
                     self._send_json(404, {"error": "unknown compaction handle"})
@@ -339,7 +409,12 @@ def make_handler(state: ProxyState):
             if length < 0:
                 self._send_json(400, {"error": "invalid Content-Length"}, close=True)
                 return
-            route = urllib.parse.urlsplit(self.path).path
+            ok_path, route_or_err = validate_proxy_path(self.path)
+            if not ok_path:
+                code = 400 if route_or_err == "invalid_path" else 404
+                self._send_json(code, {"error": f"proxy path rejected: {route_or_err}"}, close=True)
+                return
+            route = route_or_err
             if route in APEX_HTTP_PATHS:
                 # Route / Origin / Bearer / Content-Type / size are checked BEFORE the body is read, so
                 # an unauthenticated client cannot make the proxy buffer an arbitrarily large body.
@@ -352,8 +427,14 @@ def make_handler(state: ProxyState):
                 raw_body = self.rfile.read(length) if length > 0 else b""
                 self._dispatch_apex(route, raw_body)
                 return
+            if not self._proxy_authorized(close_on_fail=True):
+                return
+            max_body = max(1, int(state.policy.max_proxy_body_bytes or PROXY_MAX_REQUEST_BYTES))
+            if length > max_body:
+                self._send_json(413, {"error": f"request body exceeds {max_body} bytes"}, close=True)
+                return
             raw_body = self.rfile.read(length) if length > 0 else b""
-            if self.path not in ("/v1/chat/completions", "/chat/completions"):
+            if route not in ("/v1/chat/completions", "/chat/completions"):
                 self._forward_raw("POST", raw_body)
                 return
 
@@ -727,6 +808,10 @@ def make_handler(state: ProxyState):
             )
 
         def _auth_header(self) -> Optional[str]:
+            # When proxy auth is enabled, NEVER forward the client's proxy Bearer token to upstream;
+            # inject only the server's configured upstream API key (if any).
+            if state.require_proxy_auth:
+                return f"Bearer {state.api_key}" if state.api_key else None
             incoming = self.headers.get("Authorization")
             if incoming:
                 return incoming
@@ -742,7 +827,7 @@ def make_handler(state: ProxyState):
                 headers["Authorization"] = auth
             req = urllib.request.Request(url, data=body, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT_S) as r:
+                with safe_urlopen(req, timeout=UPSTREAM_TIMEOUT_S) as r:
                     return r.status, dict(r.headers.items()), r.read()
             except urllib.error.HTTPError as e:
                 return e.code, dict(e.headers.items()), e.read()
@@ -772,7 +857,7 @@ def make_handler(state: ProxyState):
             tool_repair = _StreamingToolRepair(schemas) if schemas is not None else None
             headers_sent = False
             try:
-                with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT_S) as r:
+                with safe_urlopen(req, timeout=UPSTREAM_TIMEOUT_S) as r:
                     status = r.status
                     headers_sent = True
                     content_type = r.headers.get("Content-Type", "text/event-stream")
@@ -848,7 +933,28 @@ def main() -> None:
     ap.add_argument("--apex-auth-token-env", default=DEFAULT_APEX_TOKEN_ENV,
                     help="Environment variable holding the APEX Bearer token (default: FLOTRIS_APEX_TOKEN). "
                          "If unset/empty, a random token is generated at startup and printed to stderr.")
+    ap.add_argument("--require-proxy-auth", action="store_true",
+                    help="Require Bearer authentication on all general proxy routes (/v1/*, /fn-proxy/stats, etc.). "
+                         "Automatically enforced when binding a non-loopback --host.")
+    ap.add_argument("--proxy-auth-token-env", default=DEFAULT_PROXY_TOKEN_ENV,
+                    help="Environment variable holding the general proxy Bearer token (default: FLOTRIS_PROXY_TOKEN).")
+    ap.add_argument("--allow-unauthenticated-remote-proxy", action="store_true",
+                    help="Unsafe opt-in: allow non-loopback --host binding without a proxy Bearer token.")
+    ap.add_argument("--max-body-bytes", type=int, default=PROXY_MAX_REQUEST_BYTES,
+                    help="Maximum POST body size in bytes for general proxy routes (default: 33554432 / 32 MiB).")
     args = ap.parse_args()
+
+    remote_bind = not is_loopback_host(args.host)
+    proxy_token = os.environ.get(args.proxy_auth_token_env, "").strip()
+    if remote_bind and not proxy_token and not args.allow_unauthenticated_remote_proxy:
+        print(
+            f"[fn-proxy] Refusing to bind non-loopback host {args.host!r} without ${args.proxy_auth_token_env}. "
+            "Set a strong Bearer token in that environment variable (or bind 127.0.0.1).",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise SystemExit(2)
+    require_proxy_auth = bool(args.require_proxy_auth or (remote_bind and not args.allow_unauthenticated_remote_proxy))
 
     cfg = ProxyPolicyConfig(
         max_tool_output_chars=args.max_tool_chars,
@@ -867,6 +973,9 @@ def main() -> None:
         omit_loop_passes=args.omit_loop_passes,
         enable_apex_http=args.enable_apex_http,
         apex_auth_token=os.environ.get(args.apex_auth_token_env, "") if args.enable_apex_http else "",
+        require_proxy_auth=require_proxy_auth,
+        proxy_auth_token=proxy_token if require_proxy_auth else "",
+        max_proxy_body_bytes=max(1, int(args.max_body_bytes)),
     )
     state = ProxyState(
         upstream_url=args.upstream,

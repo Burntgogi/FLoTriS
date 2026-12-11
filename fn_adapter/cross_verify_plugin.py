@@ -35,6 +35,7 @@ from ._fast_worker import run_in_worker
 from .anti_hardcoding import REJECT_REASON as ANTI_HARDCODING_REJECT_REASON
 from .anti_hardcoding import AntiHardcodingVerdict, check_cegis_hardcoding_overfit
 from .backend_capabilities import BackendCapabilities, infer_backend_capabilities, sanitize_chat_payload
+from .http_security import safe_urlopen
 from .bench_realistic import PUBLIC, RealisticTask, _run_real_pytest, _source
 
 SPEC_TEST_GEN_PROMPT = """You are an independent QA engineer writing edge-case pytest tests strictly from `docs/spec.md`.
@@ -381,7 +382,7 @@ def _post_chat_completion(
         headers=hdr,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+    with safe_urlopen(req, timeout=timeout_s) as resp:
         raw_resp = resp.read()
     try:
         data = json.loads(raw_resp.decode("utf-8"))

@@ -143,6 +143,42 @@ Even with these controls, candidate patches and test commands are code that runs
 Run the proxy on loopback, under a dedicated low-privilege account, and only against repositories
 you trust.
 
+### 3.4 OS isolation boundary & disposable container execution
+
+`flotris-apex`, `/fn-proxy/apex-*`, and `flotris-hetero` isolate runs using temporary copies,
+`shell=False`, and allowlisted environment variables. **These are not an OS-level sandbox**: test
+commands and model-generated tests execute as host child processes and still have access to the
+host filesystem (outside the copy) and network.
+
+Never run untrusted repositories or unverified external oracle bundles directly on a workstation.
+Instead, run `flotris-apex` or `flotris-hetero` inside a disposable, network-disabled container
+with only the target repository mounted read-only:
+
+```bash
+docker run --rm --network=none --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=512m \
+  --cap-drop=ALL --security-opt=no-new-privileges \
+  -v /path/to/repo:/workspace/repo:ro \
+  python:3.11-slim \
+  bash -lc 'cp -a /workspace/repo /tmp/work && flotris-apex --repo /tmp/work ...'
+```
+
+### 3.5 General proxy authentication (non-loopback binds)
+
+`flotris-proxy` binds `127.0.0.1` by default. If you bind a non-loopback address (for example
+`--host 0.0.0.0`), the proxy refuses to start unless `FLOTRIS_PROXY_TOKEN` (configurable via
+`--proxy-auth-token-env`) is set:
+
+```bash
+export FLOTRIS_PROXY_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+flotris-proxy --host 0.0.0.0 --port 18091 --upstream http://127.0.0.1:18081
+```
+
+When proxy authentication is enabled, all routes except `/health` require
+`Authorization: Bearer $FLOTRIS_PROXY_TOKEN`, the client's proxy token is never forwarded to the
+upstream server, paths are restricted to `/v1/*`, `/models`, `/chat/completions`, `/health`, and
+`/fn-proxy/*`, and POST bodies are capped by `--max-body-bytes` (default `32 MiB`).
+
 ---
 
 ## 4. Verify candidate patches (`flotris-apex`)

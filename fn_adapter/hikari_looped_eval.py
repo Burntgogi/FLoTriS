@@ -28,6 +28,7 @@ from .bench_hard_eval import (
     DirectTask,
     grade_direct_response,
 )
+from .http_security import safe_urlopen
 from .bench_realistic import HIDDEN, TASKS as REALISTIC_TASKS, _run_real_pytest, _source, grade_hidden
 from .bench_unseen_hard import UNSEEN_HARD_TASKS
 from .failure_registry import FailureCase, FailureRegistry
@@ -74,7 +75,7 @@ def run_direct_suite(
             method="POST",
         )
         t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with safe_urlopen(req, timeout=120) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         dt = time.monotonic() - t0
         ch = data["choices"][0]

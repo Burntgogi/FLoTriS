@@ -30,6 +30,7 @@ import json
 import math
 import os
 from pathlib import Path
+import pickletools
 import random
 import re
 import tempfile
@@ -44,6 +45,10 @@ from ._fast_worker import run_in_worker
 from .anti_hardcoding import REJECT_REASON as ANTI_HARDCODING_REJECT_REASON, check_cegis_hardcoding_overfit
 from .backend_capabilities import KNOWN_FAMILIES, BackendCapabilities, infer_backend_capabilities, sanitize_chat_payload
 from .cross_verify_plugin import extract_python_code_block, split_pytest_functions
+from .http_security import safe_urlopen
+
+LCB_V6_PINNED_REVISION = "0fe84c3912ea0c4d4a78037083943e8f0c4dd505"
+LCB_MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MiB cap against zlib bombs
 
 
 @dataclass(frozen=True)
@@ -249,8 +254,133 @@ def extract_mc_letter(text: str) -> str | None:
     return m2[-1].upper() if m2 else None
 
 
+def _safe_decompress_zlib(raw: bytes, *, max_bytes: int = LCB_MAX_DECOMPRESSED_BYTES) -> bytes:
+    """Decompress zlib data with an explicit upper bound on expanded size (anti zip-bomb)."""
+    decomp = zlib.decompressobj()
+    out = decomp.decompress(raw, max_bytes + 1)
+    if len(out) > max_bytes or decomp.unconsumed_tail:
+        raise ValueError(f"compressed payload exceeds {max_bytes} bytes")
+    tail = decomp.flush(max_bytes + 1 - len(out))
+    if len(out) + len(tail) > max_bytes:
+        raise ValueError(f"compressed payload exceeds {max_bytes} bytes")
+    return out + tail
+
+
+_MARK = object()
+
+
+def _safe_unpickle_primitive(data: bytes) -> Any:
+    """Decode pickle streams containing ONLY inert Python primitives/containers (never calls `pickle.loads`).
+
+    Strictly rejects `GLOBAL`, `STACK_GLOBAL`, `REDUCE`, `BUILD`, `NEWOBJ`, `INST`, `OBJ`,
+    `EXT*`, and `PERSID` opcodes so malicious streams can NEVER import modules or execute code.
+    """
+    stack: list[Any] = []
+    memo: dict[int, Any] = {}
+    stopped = False
+
+    def _pop_mark() -> list[Any]:
+        for idx in range(len(stack) - 1, -1, -1):
+            if stack[idx] is _MARK:
+                items = stack[idx + 1 :]
+                del stack[idx:]
+                return items
+        raise ValueError("missing MARK in pickle stream")
+
+    for op, arg, _pos in pickletools.genops(data):
+        name = op.name
+        if name in ("PROTO", "FRAME"):
+            continue
+        elif name == "STOP":
+            stopped = True
+            break
+        elif name == "MARK":
+            stack.append(_MARK)
+        elif name == "POP":
+            stack.pop()
+        elif name == "POP_MARK":
+            _pop_mark()
+        elif name == "DUP":
+            stack.append(stack[-1])
+        elif name == "NONE":
+            stack.append(None)
+        elif name == "NEWTRUE":
+            stack.append(True)
+        elif name == "NEWFALSE":
+            stack.append(False)
+        elif name in (
+            "INT", "BININT", "BININT1", "BININT2", "LONG", "LONG1", "LONG4",
+            "FLOAT", "BINFLOAT",
+            "STRING", "BINSTRING", "SHORT_BINSTRING",
+            "UNICODE", "BINUNICODE", "SHORT_BINUNICODE", "BINUNICODE8",
+            "BYTES", "BINBYTES", "SHORT_BINBYTES", "BINBYTES8",
+        ):
+            stack.append(arg)
+        elif name == "EMPTY_LIST":
+            stack.append([])
+        elif name == "LIST":
+            stack.append(_pop_mark())
+        elif name == "APPEND":
+            val = stack.pop()
+            if not isinstance(stack[-1], list):
+                raise ValueError("APPEND target is not list")
+            stack[-1].append(val)
+        elif name == "APPENDS":
+            items = _pop_mark()
+            if not isinstance(stack[-1], list):
+                raise ValueError("APPENDS target is not list")
+            stack[-1].extend(items)
+        elif name == "EMPTY_TUPLE":
+            stack.append(())
+        elif name == "TUPLE":
+            stack.append(tuple(_pop_mark()))
+        elif name == "TUPLE1":
+            stack[-1:] = [(stack[-1],)]
+        elif name == "TUPLE2":
+            stack[-2:] = [(stack[-2], stack[-1])]
+        elif name == "TUPLE3":
+            stack[-3:] = [(stack[-3], stack[-2], stack[-1])]
+        elif name == "EMPTY_DICT":
+            stack.append({})
+        elif name == "DICT":
+            items = _pop_mark()
+            if len(items) % 2 != 0:
+                raise ValueError("odd key/value count in DICT")
+            d: dict[Any, Any] = {}
+            for i in range(0, len(items), 2):
+                d[items[i]] = items[i + 1]
+            stack.append(d)
+        elif name == "SETITEM":
+            v = stack.pop()
+            k = stack.pop()
+            if not isinstance(stack[-1], dict):
+                raise ValueError("SETITEM target is not dict")
+            stack[-1][k] = v
+        elif name == "SETITEMS":
+            items = _pop_mark()
+            if len(items) % 2 != 0 or not isinstance(stack[-1], dict):
+                raise ValueError("invalid SETITEMS")
+            for i in range(0, len(items), 2):
+                stack[-1][items[i]] = items[i + 1]
+        elif name in ("PUT", "BINPUT", "LONG_BINPUT"):
+            memo[int(arg)] = stack[-1]
+        elif name == "MEMOIZE":
+            memo[len(memo)] = stack[-1]
+        elif name in ("GET", "BINGET", "LONG_BINGET"):
+            stack.append(memo[int(arg)])
+        else:
+            raise ValueError(f"disallowed pickle opcode: {name}")
+
+    if not stopped or len(stack) != 1:
+        raise ValueError("malformed pickle stream")
+    return stack[0]
+
+
 def _decode_lcb_tests_checked(raw: Any) -> tuple[list[dict[str, Any]], bool]:
-    """Decode LiveCodeBench test payload. Returns `(tests, decode_ok)` so corrupted payloads never pass silently."""
+    """Decode LiveCodeBench test payload without executing arbitrary pickle opcodes.
+
+    Returns `(tests, decode_ok)` so corrupted or unsafe payloads never pass silently.
+    """
     if raw is None or raw == "" or raw == []:
         return [], True
     if isinstance(raw, list):
@@ -266,12 +396,11 @@ def _decode_lcb_tests_checked(raw: Any) -> tuple[list[dict[str, Any]], bool]:
             except Exception:
                 return [], False
         try:
-            dec = zlib.decompress(base64.b64decode(s))
+            dec = _safe_decompress_zlib(base64.b64decode(s))
             if dec.startswith(b"["):
                 obj = json.loads(dec.decode("utf-8"))
                 return (obj, True) if isinstance(obj, list) else ([], False)
-            import pickle
-            obj = pickle.loads(dec)
+            obj = _safe_unpickle_primitive(dec)
             if isinstance(obj, str):
                 obj = json.loads(obj)
             if isinstance(obj, list):
@@ -512,7 +641,7 @@ def call_openai_chat(
         method="POST",
     )
     t0 = time.monotonic()
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+    with safe_urlopen(req, timeout=timeout_s) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     dt = time.monotonic() - t0
     ch = data["choices"][0]
@@ -640,6 +769,7 @@ def load_suite_items(
             repo_id="livecodebench/code_generation_lite",
             filename="test6.jsonl",
             repo_type="dataset",
+            revision=LCB_V6_PINNED_REVISION,
         )
         with open(local_jsonl, "r", encoding="utf-8") as fh:
             for i, line in enumerate(fh):

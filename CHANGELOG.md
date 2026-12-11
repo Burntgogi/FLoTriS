@@ -4,6 +4,32 @@ All notable changes to **FLoTriS** are documented here. Every benchmark number b
 
 ---
 
+## [0.4.0-beta.2] — 2026-12-12
+
+Security-audit hardening and documentation statistics correction (`pyproject.toml` version `0.4.0b2`).
+
+### Security
+- **Non-loopback proxy authentication, path allowlist, and body cap** (`fn_adapter/proxy_server.py`, `fn_adapter/proxy.py`):
+  - Binding a non-loopback `--host` without `$FLOTRIS_PROXY_TOKEN` now fails closed at startup (exit `2`) unless `--allow-unauthenticated-remote-proxy` is explicitly passed.
+  - When proxy auth is active (`--require-proxy-auth` or non-loopback bind), all general routes except `/health` require `Authorization: Bearer $FLOTRIS_PROXY_TOKEN` (`hmac.compare_digest`, HTTP `401` before body read), and the client's proxy token is never forwarded to the upstream server (only the server's configured upstream API key is injected).
+  - Proxy request paths are restricted to an explicit allowlist (`/v1/*`, `/chat/completions`, `/models`, `/health`, `/fn-proxy/*`) with control-character and `..` traversal rejection (`400`/`404`), and general POST bodies are capped by `--max-body-bytes` (default `32 MiB`, HTTP `413`).
+- **Removed `pickle.loads` from `LiveCodeBench` loader + pinned dataset revision** (`fn_adapter/upstream_bench_runner.py`, `fn_adapter/lcb_regrade.py`):
+  - Replaced `pickle.loads` with a primitive-only `pickletools.genops` decoder (`_safe_unpickle_primitive`) that strictly rejects `GLOBAL`, `STACK_GLOBAL`, `REDUCE`, `BUILD`, `NEWOBJ`, `INST`, `OBJ`, `EXT*`, and `PERSID` opcodes, plus a `64 MiB` cap on zlib decompression (`_safe_decompress_zlib`).
+  - Pinned `livecodebench/code_generation_lite` downloads to commit `0fe84c3912ea0c4d4a78037083943e8f0c4dd505`.
+- **Fail-closed SHA-256 integrity checks** (`fn_adapter/flotris_hetero.py`, `colab/03_colab_upstream_eval_apex.ipynb`):
+  - `load_oracle_bundle` now verifies `bundle_sha256` by default (failing closed on missing or mismatched digests) and supports `--expected-bundle-sha256`.
+  - Colab Drive cache restores `strata` binaries only when a matching `.sha256` sidecar exists (otherwise rebuilds from source with `-DSTRATA_ENABLE_CUDA=ON` and writes a fresh sidecar) and supports bundle ZIP SHA-256 pinning.
+- **Python 3.11 cross-host redirect credential guard + pinned CI actions** (`fn_adapter/http_security.py`, `.github/workflows/ci.yml`):
+  - All authenticated `urllib` clients now use `safe_urlopen`, blocking cross-origin redirects on credentialed requests and `https -> http` downgrades.
+  - Pinned `actions/checkout`, `actions/setup-python`, and `actions/setup-node` in `.github/workflows/ci.yml` to commit SHAs.
+- **OS isolation boundary documented** (`RUNBOOK.md`): added disposable `--network=none` container execution guidance for untrusted repositories and external oracle bundles.
+
+### Documentation (Statistics Corrections)
+- **`HeldOut50` `ho_01..21` speed ratio**: corrected `2.85×` (which inadvertently divided the 21-task `UD-Q8` anchor mean `195.85s` by the 50-task `IQ3` mean `68.62s`) to the matched 21-task comparison **`63.56s` vs `195.85s` (`3.08×`)** across two different GPU hosts (`18/21` tie with one swap each: `ho_05` on IQ3 vs `ho_18` on Q8).
+- **`CrossOracle12` false-alarm p-value**: standardized summaries and tables on the paired McNemar **`p = 0.015625`** (`7/9 → 0/9` on the same 9 passing anchors) rather than the unpaired Fisher test (`9/12 → 12/12` remains `p = 0.25`).
+
+---
+
 ## [0.4.0-beta.1] — 2026-12-11
 
 Preview beta (`pyproject.toml` version `0.4.0b1`) introducing **Heterogeneous Cross-Model Oracle Verification** (`flotris-hetero` / `fn_adapter/flotris_hetero.py`), breaking the same-model self-oracle blind spot diagnosed in `v0.3.0`.
@@ -21,7 +47,7 @@ Preview beta (`pyproject.toml` version `0.4.0b1`) introducing **Heterogeneous Cr
   - `A_anchor + Auto-Salvage` (`v0.3.0` default, `1.00×`): `9/12 (75.0%)`, mean `66.33s`.
   - **`v0.4.0` Heterogeneous Cross-Model Oracle K-Plan**: **`12/12 (100.0%)`** (`+3` rescues over Auto-Salvage: `co_01_min_cost_max_flow`, `co_03_myers_diff_3way_merge`, `co_11_tar_ustar_codec`; `0` reversals; `1.60×` student GPU wall-time, mean `106.14s`).
   - **False-alarm & blind-spot head-to-head on the exact same 12 tasks**:
-    - On the 9 passing anchor tasks: same-model self-oracle triggered false alarms on `7/9 (77.8%)` vs. heterogeneous oracle `0/9 (0.0%)` (paired McNemar `p = 0.0156`, two-sided Fisher exact `p = 0.00226`).
+    - On the 9 passing anchor tasks: same-model self-oracle triggered false alarms on `7/9 (77.8%)` vs. heterogeneous oracle `0/9 (0.0%)` (paired McNemar `p = 0.015625`).
     - On the 2 `public_ok=True` hidden failures (`co_01`, `co_11`): same-model self-oracle scored `12/12` and `10/10` (`0/2` detected) due to correlated blind spots, while the heterogeneous oracle detected and rescued `2/2`.
 - **Pooled `Auto-Salvage` (`Hard16` + `HeldOut50` + `CrossOracle12`, `n=78`, `IQ3_XXS 16 GB`)**: `50/78 (64.1%) → 63/78 (80.8%)`, `+13` tasks (`+16.7 pp`), `0` reversals, exact two-sided McNemar **`p = 0.00024`**, `1.00×` GPU cost.
 
@@ -57,7 +83,7 @@ Preview beta (`pyproject.toml` version `0.4.0b1`) introducing **Heterogeneous Cr
 - **Pooled `Auto-Salvage` significance (`Hard16` + `HeldOut50`, `n=66`, `IQ3_XXS 16 GB`)**: `42/66 (63.6%) → 54/66 (81.8%)`, **`+12` tasks (`+18.2 pp`)**, `0` reversals, exact two-sided McNemar **`p = 0.00049`**, `1.00×` GPU cost.
 - **Cross-quantization replication (`Qwen4-35B-A3B UD-Q8_K_XL`, 48 GB, `ho_01..21` snapshot)** ([`outputs/qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json)):
   - `A_anchor` strict `16/21` → `A_anchor + Auto-Salvage` **`18/21 (85.7%)`** → v1.3 `18/21 (85.7%)` (`b=0, c=0, p=1.0`, `2.72×` cost, mean `532.34s`).
-  - Head-to-head on `ho_01..21`: 3-bit `IQ3_XXS` (`18/21`, `68.6s` anchor) matched 8-bit `UD-Q8_K_XL` (`18/21`, `195.9s` anchor, `p=1.0`) at `2.85×` higher speed and `1/3` VRAM.
+  - Head-to-head on matched `ho_01..21` (different GPU hosts): 3-bit `IQ3_XXS` (`18/21`, matched 21-task anchor mean `63.56s`) tied 8-bit `UD-Q8_K_XL` (`18/21`, anchor mean `195.85s`, `p=1.0`, `ho_05` vs `ho_18`) at `3.08×` anchor speed and `1/3` VRAM.
 
 ---
 

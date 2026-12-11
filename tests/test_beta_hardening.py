@@ -930,9 +930,9 @@ def test_repo_apex_chat_body_for_unknown_model_has_no_loop_fields():
 # --------------------------------------------------------------------------------------------------
 
 def test_version_and_core_dependencies():
-    assert fn_adapter.__version__ == "0.4.0b1"
+    assert fn_adapter.__version__ == "0.4.0b2"
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.4.0b1"' in pyproject
+    assert 'version = "0.4.0b2"' in pyproject
     deps = pyproject.split("dependencies = [", 1)[1].split("]", 1)[0]
     assert '"pytest>=8.0"' in deps and '"jsonschema>=4.20"' in deps
     for marker in ("optional_torch", "optional_numpy", "optional_hypothesis"):
@@ -979,6 +979,7 @@ def test_runbook_references_only_real_cli_flags():
         "flotris-proxy": "fn_adapter.proxy_server",
         "flotris-apex": "fn_adapter.repo_apex",
         "flotris-bench": "fn_adapter.upstream_bench_runner",
+        "flotris-hetero": "fn_adapter.flotris_hetero",
     }
     all_help = ""
     for mod in helps.values():
@@ -987,8 +988,8 @@ def test_runbook_references_only_real_cli_flags():
     all_help += subprocess.run([sys.executable, "-m", "fn_adapter.bench_multilang_pr", "--help"], cwd=REPO_ROOT,
                                capture_output=True, text=True, timeout=60).stdout
     flags = set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]+", text))
-    pip_or_pytest = {"--help"}
-    missing = sorted(f for f in flags - pip_or_pytest if f not in all_help)
+    external_tool_flags = {"--help", "--rm", "--network", "--read-only", "--tmpfs", "--cap-drop", "--security-opt"}
+    missing = sorted(f for f in flags - external_tool_flags if f not in all_help)
     assert not missing, f"RUNBOOK mentions flags that no CLI accepts: {missing}"
     for internal in ("hikari", "히카리", "t3-thread", "hikari_runner"):
         assert internal not in text.lower()

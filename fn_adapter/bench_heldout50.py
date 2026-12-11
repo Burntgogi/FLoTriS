@@ -30,6 +30,7 @@ from .backend_capabilities import infer_backend_capabilities, sanitize_chat_payl
 from .bench_realistic import HIDDEN, PUBLIC, RealisticTask, _run_real_pytest, _source
 from .cross_verify_plugin import cegis_repair_patch_via_http
 from .flotris_core import Ledger
+from .http_security import safe_urlopen
 from .flotris_q4 import (
     Q4KPlanConfig,
     run_q4_oracle_gated_kplan,
@@ -320,7 +321,7 @@ def wait_until_slot_free(
     while True:
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=20.0) as resp:
+            with safe_urlopen(req, timeout=20.0) as resp:
                 if resp.status == 200:
                     return
         except urllib.error.HTTPError as exc:

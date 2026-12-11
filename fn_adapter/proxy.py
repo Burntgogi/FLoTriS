@@ -80,6 +80,10 @@ class ProxyPolicyConfig:
     # `enable_apex_http=True` makes `ProxyState` generate a random one (never unauthenticated).
     enable_apex_http: bool = False
     apex_auth_token: str = dataclasses.field(default="", repr=False)
+    # General proxy authentication & request-size guard (mandatory by default on non-loopback binds).
+    require_proxy_auth: bool = False
+    proxy_auth_token: str = dataclasses.field(default="", repr=False)
+    max_proxy_body_bytes: int = 32 << 20  # 32 MiB cap on general proxy POST bodies (HTTP 413 beyond it)
 
 
 @dataclasses.dataclass
