@@ -297,7 +297,10 @@ def wait_until_slot_free(
 ) -> None:
     """Wait until a `--max-queue 0` server slot accepts a tiny 1-token readiness probe."""
     deadline = time.monotonic() + timeout_s
-    url = base_url.rstrip("/") + "/chat/completions"
+    base_root = base_url.rstrip("/")
+    if base_root.endswith("/v1"):
+        base_root = base_root[:-3]
+    url = base_root + "/v1/chat/completions"
     caps = infer_backend_capabilities(model)
     body, _ = sanitize_chat_payload(
         {
@@ -365,18 +368,21 @@ def run_heldout50_paired_live(
             rec = json.loads(line)
             done_by_id[str(rec["task_id"])] = rec
 
+    base_root = base_url.rstrip("/")
+    if base_root.endswith("/v1"):
+        base_root = base_root[:-3]
+
     if wait_slot:
-        wait_until_slot_free(base_url, api_key, model)
+        wait_until_slot_free(base_root, api_key, model)
 
     caps = infer_backend_capabilities(model)
 
     def make_backend(temp: float) -> StrataHTTPBackend:
         return StrataHTTPBackend(
-            base_url=base_url,
+            base_url=base_root,
             model=model,
             api_key=api_key,
             temperature=temp,
-            timeout_s=300.0,
         )
 
     for idx, task in enumerate(tasks, 1):
@@ -389,7 +395,7 @@ def run_heldout50_paired_live(
         def _synth(t: RealisticTask) -> list[tuple[str, str]]:
             return synthesize_oracle_first_suite_via_http(
                 t,
-                base_url=base_url,
+                base_url=base_root,
                 model=model,
                 api_key=api_key,
                 seed=anchor_seed,
@@ -403,7 +409,7 @@ def run_heldout50_paired_live(
                 t,
                 cur_edits,
                 fails,
-                base_url=base_url,
+                base_url=base_root,
                 model=model,
                 api_key=api_key,
                 seed=anchor_seed,
@@ -478,7 +484,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--solver-commit", type=str, default=None, help="Frozen solver commit SHA to embed in manifest.")
     p.add_argument("--eval-live", action="store_true", help="Run live paired evaluation on HeldOut50.")
     p.add_argument("--summarize-jsonl", type=Path, nargs="+", default=None, help="Summarize one or more JSONL outputs.")
-    p.add_argument("--base-url", type=str, default="http://127.0.0.1:18086/v1")
+    p.add_argument("--base-url", type=str, default="http://127.0.0.1:18086")
     p.add_argument("--model", type=str, default="")
     p.add_argument("--api-key", type=str, default="")
     p.add_argument("--output-jsonl", type=Path, default=Path("outputs/heldout50_v13_paired.jsonl"))
