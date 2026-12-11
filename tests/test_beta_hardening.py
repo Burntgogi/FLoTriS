@@ -930,9 +930,9 @@ def test_repo_apex_chat_body_for_unknown_model_has_no_loop_fields():
 # --------------------------------------------------------------------------------------------------
 
 def test_version_and_core_dependencies():
-    assert fn_adapter.__version__ == "0.2.0b1"
+    assert fn_adapter.__version__ == "0.3.0"
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.2.0b1"' in pyproject
+    assert 'version = "0.3.0"' in pyproject
     deps = pyproject.split("dependencies = [", 1)[1].split("]", 1)[0]
     assert '"pytest>=8.0"' in deps and '"jsonschema>=4.20"' in deps
     for marker in ("optional_torch", "optional_numpy", "optional_hypothesis"):

@@ -25,6 +25,7 @@ from fn_adapter.flotris_q38 import (
 from fn_adapter.flotris_q4 import (
     Q4AdapterConfig,
     Q4KPlanConfig,
+    run_q4_auto_salvage,
     run_q4_execution_search,
     run_q4_oracle_gated_kplan,
 )
@@ -438,3 +439,59 @@ def test_q4_v13_rejects_noisy_plus1_partial_promotion_but_accepts_full_sweep_or_
     assert out_acc["chosen"] == "Plan_B"
     assert out_acc["attempts"][1]["promoted"] is True
     assert "strict_pareto_full_sweep_+1" in out_acc["attempts"][1]["promo_reason"]
+
+
+def test_q4_default_enforces_deletion_rule_zero_overhead_auto_salvage():
+    """Default `Q4KPlanConfig()` and `run_q4_auto_salvage()` skip self-oracle & K-Plan (1.00x)."""
+    from dataclasses import replace
+
+    task = replace(_toy_task(), max_turns=2)
+    oracle_synth_called = {"n": 0}
+    cegis_called = {"n": 0}
+    temps_seen: list[float] = []
+
+    def _make_salvage_backend(temp: float):
+        temps_seen.append(temp)
+        # Edits correctly to pass public tests, then stops WITHOUT calling finish() -> Auto-Salvage recovers it!
+        return _ScriptedBackend([
+            _tc("c1", "edit_file", {
+                "path": "src/core.py",
+                "old_text": "    return x\n",
+                "new_text": "    if lo > hi:\n        raise ValueError()\n    return max(lo, min(hi, x))\n",
+            }),
+            Generation(
+                message={"role": "assistant", "content": "Done editing.", "tool_calls": []},
+                finish_reason="stop",
+                completion_tokens=20,
+                prompt_tokens=100,
+            ),
+        ])
+
+    out_default = run_q4_oracle_gated_kplan(
+        task,
+        _make_salvage_backend,
+        oracle_synth_fn=lambda _t: (oracle_synth_called.__setitem__("n", oracle_synth_called["n"] + 1) or []),
+        cegis_repair_fn=lambda _t, _e, _f: (cegis_called.__setitem__("n", cegis_called["n"] + 1) or None),
+    )
+    assert out_default["chosen"] == "A_anchor"
+    assert out_default["public_ok"] is True
+    assert out_default["anchor_public_ok"] is True
+    assert out_default["escalated"] is False
+    assert out_default["reason"] == "anchor_auto_salvage_default"
+    assert out_default["attempts"][0]["salvaged"] is True
+    assert oracle_synth_called["n"] == 0
+    assert cegis_called["n"] == 0
+    assert temps_seen == [0.0]
+
+    # Direct 1.00x entry point behaves identically
+    out_direct = run_q4_auto_salvage(task, _make_salvage_backend(0.0))
+    assert out_direct["public_ok"] is True
+    assert out_direct["salvaged"] is True
+    assert out_direct["escalated"] is False
+    assert out_direct["reason"] == "auto_salvage_recovered"
+
+    # Experimental / external-oracle factories still opt in explicitly
+    exp_cfg = Q4KPlanConfig.experimental_v13()
+    assert exp_cfg.enable_self_oracle is True and exp_cfg.max_escalation_plans == 2 and exp_cfg.min_pareto_gain == 2
+    ext_cfg = Q4KPlanConfig.external_oracle_kplan()
+    assert ext_cfg.enable_self_oracle is True and ext_cfg.oracle_exit_threshold == 1.0 and ext_cfg.min_pareto_gain == 1

@@ -731,20 +731,102 @@ _KPLAN_DIRECTIVES: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class Q4KPlanConfig:
-    """Configuration for v1.3 Pure-Anchor + External Oracle-First Gate + Fresh-Context K-Plan."""
+    """Configuration for `flotris_q4` anchor + optional oracle-gated K-Plan escalation.
 
-    oracle_exit_threshold: float = 0.95  # Escalate whenever any oracle fails on <=20 tests (10/10 exits 1x)
-    max_escalation_plans: int = 2        # Plan B (temp=0.35, seed=101) + Plan C (temp=0.60, seed=202)
+    Deletion-rule default (enforced after blind HeldOut50 50/50 paired evaluation):
+      - `enable_self_oracle=False`, `max_escalation_plans=0`, `enable_post_cegis=False`
+      - Runs the empirically verified 1.00x zero-overhead `A_anchor + Auto-Salvage` path
+        (+18.2 pp across Hard16+HeldOut50 n=66, 0 reversals, exact McNemar p=0.00049).
+      - Same-model self-generated `Oracle-First K-Plan` produced `b=0, c=0` at 3.33x cost
+        (82.4% false-alarm escalations) and is quarantined behind `experimental_v13()`.
+      - External / cross-model uncorrelated oracles can opt in via `external_oracle_kplan()`.
+    """
+
+    enable_self_oracle: bool = False
+    oracle_exit_threshold: float = 0.95
+    max_escalation_plans: int = 0
     plan_temperatures: tuple[float, ...] = (0.35, 0.60)
     plan_seeds: tuple[int, ...] = (101, 202)
-    # Anti-noise Pareto promotion margin (eliminates single soft-oracle +1 reversals like interval_dp 8/10 -> 9/10):
-    # Promote a competing plan ONLY when it gains >= `min_pareto_gain` strict Pareto oracles, OR reaches a
-    # 100% clean oracle sweep (`passed == total > 0`) with 0 regressions on anchor's passing oracles.
     min_pareto_gain: int = 2
     allow_full_oracle_sweep_promotion: bool = True
     enable_anti_hardcoding: bool = True
-    enable_post_cegis: bool = True
+    enable_post_cegis: bool = False
     oracle_workers: int = 4
+
+    @classmethod
+    def experimental_v13(cls) -> "Q4KPlanConfig":
+        """Reproduce the quarantined v1.3 same-model self-oracle K-Plan experiment."""
+        return cls(
+            enable_self_oracle=True,
+            oracle_exit_threshold=0.95,
+            max_escalation_plans=2,
+            min_pareto_gain=2,
+            allow_full_oracle_sweep_promotion=True,
+            enable_anti_hardcoding=True,
+            enable_post_cegis=True,
+        )
+
+    @classmethod
+    def external_oracle_kplan(
+        cls,
+        *,
+        max_escalation_plans: int = 2,
+        min_pareto_gain: int = 1,
+        enable_post_cegis: bool = True,
+    ) -> "Q4KPlanConfig":
+        """Opt-in profile for heterogeneous / external uncorrelated spec oracles (v0.4.0 track)."""
+        return cls(
+            enable_self_oracle=True,
+            oracle_exit_threshold=1.0,
+            max_escalation_plans=max_escalation_plans,
+            min_pareto_gain=min_pareto_gain,
+            allow_full_oracle_sweep_promotion=True,
+            enable_anti_hardcoding=True,
+            enable_post_cegis=enable_post_cegis,
+        )
+
+
+def run_q4_auto_salvage(
+    task: RealisticTask,
+    backend: Any,
+    *,
+    seed: int = 42,
+    run_pytest=_run_real_pytest,
+    allow_inexact_prefill: bool = True,
+    ledger: Ledger | None = None,
+) -> dict[str, Any]:
+    """Recommended 1.00x zero-overhead `flotris_q4` entry point (`A_anchor + Auto-Salvage`).
+
+    Runs the unmodified agent harness and recovers syntactically valid, public-test-passing
+    workspaces when the agent reaches turn/token limits without calling `finish()`.
+    Adds zero extra LLM calls and zero regressions (pooled Hard16+HeldOut50 n=66: +18.2 pp,
+    b=12, c=0, exact two-sided McNemar p=0.00049).
+    """
+    t0 = time.monotonic()
+    led = ledger if ledger is not None else Ledger()
+    edits, pub_ok, salvaged, meta = _run_pure_anchor_episode(
+        task,
+        backend,
+        seed=seed,
+        run_pytest=run_pytest,
+        allow_inexact_prefill=allow_inexact_prefill,
+        ledger=led,
+        stage_label="A_anchor",
+    )
+    led.wall_s = time.monotonic() - t0
+    return {
+        "task_id": task.task_id,
+        "chosen": "A_anchor",
+        "edits": edits,
+        "public_ok": pub_ok,
+        "salvaged": salvaged,
+        "anchor_edits": dict(edits),
+        "anchor_public_ok": pub_ok,
+        "escalated": False,
+        "reason": "auto_salvage_recovered" if salvaged else ("anchor_strict_pass" if pub_ok else "anchor_public_fail"),
+        "attempts": [meta],
+        "ledger": led.to_dict(),
+    }
 
 
 def _run_pure_anchor_episode(
@@ -872,9 +954,9 @@ def run_q4_oracle_gated_kplan(
         stage_label="A_anchor",
     )
 
-    # 2. Synthesize & execute External Oracle-First suite strictly from docs/spec.md
+    # 2. Optional oracle synthesis/evaluation (skipped in default 1.00x Auto-Salvage mode)
     oracles: list[tuple[str, str]] = list(oracle_tests) if oracle_tests is not None else []
-    if oracle_tests is None and oracle_synth_fn is not None:
+    if oracle_tests is None and config.enable_self_oracle and oracle_synth_fn is not None:
         try:
             oracles = list(oracle_synth_fn(task))
         except Exception:
@@ -895,7 +977,10 @@ def run_q4_oracle_gated_kplan(
     attempts.append(a_meta)
 
     escalated = False
-    reason = "anchor_oracle_clean_exit"
+    if not oracles and config.max_escalation_plans == 0:
+        reason = "anchor_auto_salvage_default"
+    else:
+        reason = "anchor_oracle_clean_exit"
     needs_escalation = (not best_pub) or (best_verdict.total_count > 0 and a_rate < config.oracle_exit_threshold)
 
     # 3. Oracle-Gated Fresh-Context Strategy Bifurcation (Plan B, Plan C)

@@ -4,6 +4,36 @@ All notable changes to **FLoTriS** are documented here. Every benchmark number b
 
 ---
 
+## [0.3.0] — 2026-12-11
+
+`v0.3.0` separates FLoTriS into model-specialized adapter modules, introduces the uncontaminated blind `HeldOut50` multi-file agent benchmark, statistically confirms the zero-overhead `Auto-Salvage` gain across `n=66` tasks (`p = 0.00049`), and enforces a strict deletion rule against same-model self-oracle K-Plan escalation after it showed `+0` net gain at `3.33×` cost.
+
+### Added
+- **Model-specialized module separation** (strictly isolated; enforced by AST import tests in `tests/test_flotris_adapters.py`):
+  - `fn_adapter/flotris_core.py`: shared kernel primitives (`CounterexamplePacket` capped at `2048 B`, `Ledger`, `OracleVerdict`, `AtomicCheckpoint`, `ModelAdapter`, `stable_sha256`).
+  - `fn_adapter/flotris_q38.py`: looped `Qwen 3.8` stage-boundary depth controller (`StageBoundaryDepthController`, `StateEpoch`, `Q38StagePolicy`) with explicit epoch isolation across depth transitions.
+  - `fn_adapter/flotris_q4.py`: non-looped `Qwen4` adapter exposing the recommended 1.00× zero-overhead `run_q4_auto_salvage()` entry point alongside opt-in research/external-oracle factories (`Q4KPlanConfig.experimental_v13()`, `Q4KPlanConfig.external_oracle_kplan()`).
+- **Blind `HeldOut50` multi-file Python agent benchmark** (`fn_adapter/bench_heldout50.py`, `bench_heldout50_a.py`, `bench_heldout50_b.py`, `outputs/heldout50_manifest.json`, `tests/test_heldout50_integrity.py`):
+  - 50 brand-new multi-file tasks (`ho_01_*`..`ho_50_*`, `0` overlap with `Hard16`) constructed blind to the frozen solver (`2fc13dd`) across two independent model families (25 tasks each).
+  - Public and hidden pytest suites import only `api.evaluate` (never internal `core` symbols). Automated integrity verification confirms all 50 starter skeletons fail public tests and all 50 reference edits pass 100% of public and hidden tests.
+  - Deterministic SHA-256 manifest (`suite_sha256=e543a2f6...`, `item_ids_sha256=b9565f4d...`) plus exact two-sided binomial McNemar paired evaluator (`python -m fn_adapter.bench_heldout50 --eval-live`).
+
+### Changed (Deletion Rule Enforced)
+- **`flotris_q4` default path simplified to 1.00× `Auto-Salvage`**: `Q4KPlanConfig` now defaults to `enable_self_oracle=False`, `max_escalation_plans=0`, `enable_post_cegis=False`. Calling `run_q4_auto_salvage()` or `run_q4_oracle_gated_kplan()` with default config adds `0` extra LLM calls and `0` regressions.
+- **Same-model self-oracle `K-Plan` quarantined**: On blind `HeldOut50`, same-model self-generated `Oracle-First` tests triggered `34/50` escalations where `28/34 (82.4%)` were false alarms on already-passing anchor solutions, yielding `b=0, c=0` (`+0.0 pp`, `p=1.0`) at `3.33×` wall-time (`68.6s → 228.5s/task`). It remains accessible only via explicit opt-in (`Q4KPlanConfig.experimental_v13()` / `--mode experimental_v13`).
+
+### Verification
+- **Blind `HeldOut50` paired eval (`Qwen4-35B-A3B GSQ-RCO-IQ3_XXS`, 16 GB consumer GPUs, `n=50`)** ([`outputs/qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json)):
+  - `A_anchor` (strict finish): `36/50 (72.0%)`, mean `68.62s`.
+  - **`A_anchor + Auto-Salvage`**: **`44/50 (88.0%)`** (`+8` rescued / `0` reversals / `0.0s` extra GPU time / exact two-sided McNemar **`p = 0.0078`**; Part A `20→21/25`, Part B `16→23/25`).
+  - `flotris_q4` v1.3 (same-model self-oracle K-Plan + CEGIS): `44/50 (88.0%)` (`b=0, c=0, p=1.0`, `3.33×` cost, mean `228.53s`) → deletion rule triggered.
+- **Pooled `Auto-Salvage` significance (`Hard16` + `HeldOut50`, `n=66`, `IQ3_XXS 16 GB`)**: `42/66 (63.6%) → 54/66 (81.8%)`, **`+12` tasks (`+18.2 pp`)**, `0` reversals, exact two-sided McNemar **`p = 0.00049`**, `1.00×` GPU cost.
+- **Cross-quantization replication (`Qwen4-35B-A3B UD-Q8_K_XL`, 48 GB, `ho_01..21` snapshot)** ([`outputs/qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json)):
+  - `A_anchor` strict `16/21` → `A_anchor + Auto-Salvage` **`18/21 (85.7%)`** → v1.3 `18/21 (85.7%)` (`b=0, c=0, p=1.0`, `2.72×` cost, mean `532.34s`).
+  - Head-to-head on `ho_01..21`: 3-bit `IQ3_XXS` (`18/21`, `68.6s` anchor) matched 8-bit `UD-Q8_K_XL` (`18/21`, `195.9s` anchor, `p=1.0`) at `2.85×` higher speed and `1/3` VRAM.
+
+---
+
 ## [0.2.0-beta.1] — 2026-12-10
 
 Release-hardening beta (`pyproject.toml` version `0.2.0b1`). It resolves the P0 and P1 findings of an independent three-reviewer red-team review. No benchmark was re-run for this release; the published numbers are unchanged, but their labels and one factual error are corrected (see **Documentation**).

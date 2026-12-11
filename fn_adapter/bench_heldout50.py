@@ -495,6 +495,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--no-resume", action="store_true")
     p.add_argument("--no-wait-slot", action="store_true")
     p.add_argument("--anchor-seed", type=int, default=42)
+    p.add_argument(
+        "--mode",
+        choices=("auto_salvage", "experimental_v13"),
+        default="auto_salvage",
+        help="Execution profile: default 1.00x auto_salvage, or quarantined experimental_v13 self-oracle K-Plan.",
+    )
     args = p.parse_args(argv)
 
     if args.write_manifest is not None:
@@ -530,6 +536,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.model:
             p.error("--model is required with --eval-live")
         api_key = args.api_key or os.environ.get("STRATA_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")
+        cfg = Q4KPlanConfig.experimental_v13() if args.mode == "experimental_v13" else Q4KPlanConfig()
         summary = run_heldout50_paired_live(
             base_url=args.base_url,
             model=args.model,
@@ -542,6 +549,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             resume=not args.no_resume,
             wait_slot=not args.no_wait_slot,
             anchor_seed=args.anchor_seed,
+            config=cfg,
         )
         print(json.dumps(summary, indent=2, ensure_ascii=True))
         return 0

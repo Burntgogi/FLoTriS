@@ -13,7 +13,7 @@
   OpenAI 호환 정책 프록시(<code>flotris-proxy</code>)와 Python·JavaScript 저장소용 격리 패치 검증·수리 하네스(<code>flotris-apex</code>)를 제공합니다. 루프형 <code>Qwen 3.8</code>과 비루프 OpenAI 호환 백엔드 모두에서 동작합니다.
 </p>
 
-<p align="center"><code>v0.2.0-beta.1</code> (<code>0.2.0b1</code>) · 릴리스 하드닝 베타</p>
+<p align="center"><code>v0.3.0</code> · 모델 특화 어댑터 분리 &amp; 블라인드 <code>HeldOut50</code> 검증</p>
 
 <p align="center">
   Built by <strong>Serio</strong> · Powered by
@@ -24,12 +24,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.2.0--beta.1-1f6feb?style=flat-square" alt="버전 v0.2.0-beta.1">
+  <img src="https://img.shields.io/badge/Version-v0.3.0-1f6feb?style=flat-square" alt="버전 v0.3.0">
+  <img src="https://img.shields.io/badge/Auto--Salvage%20(n%3D66%20%ED%86%B5%ED%95%A9)-%2B18.2%20pp%20(p%3D0.00049%2C%201.00%C3%97)-2ea043?style=flat-square" alt="Auto-Salvage 통합 n=66: +18.2 pp, p=0.00049, 1.00x 비용">
+  <img src="https://img.shields.io/badge/Blind%20HeldOut50%20(16GB%20IQ3__XXS)-36%2F50%20%E2%86%92%2044%2F50%20(88%25)-2ea043?style=flat-square" alt="블라인드 HeldOut50 16GB IQ3_XXS: 36/50에서 44/50 (88%)">
   <img src="https://img.shields.io/badge/Verify%20%26%20Repair%20Harness%20(Py%20%2B%20JS)-Run%201%2010%2F10-2ea043?style=flat-square" alt="격리 다언어 검증·수리 하네스: Run 1 10/10">
-  <img src="https://img.shields.io/badge/Auto--Salvage%20(16GB%20Qwen4%20IQ3__XXS)-6%2F16%20%E2%86%92%2010%2F16-2ea043?style=flat-square" alt="Auto-Salvage 16GB Qwen4 IQ3_XXS 6/16에서 10/16">
   <img src="https://img.shields.io/badge/BackendCapabilities-0%20protocol%20errors%20(non--looped%20Qwen4)-8957e5?style=flat-square" alt="BackendCapabilities: 비루프 Qwen4 프로토콜 오류 0건">
-  <img src="https://img.shields.io/badge/Source%20Repo%20Mutation-0-8957e5?style=flat-square" alt="원본 저장소 수정 0건">
-  <img src="https://img.shields.io/badge/Multi--Candidate%20Selection-Experimental%20(%2B0%20net)-d29922?style=flat-square" alt="다후보 선택: 실험적, 번들 실행 순증 +0">
+  <img src="https://img.shields.io/badge/Same--Model%20Self--Oracle%20K--Plan-%EC%8B%A4%ED%97%98%20%EA%B2%A9%EB%A6%AC%20(b%3D0%2C%20c%3D0)-d29922?style=flat-square" alt="동일 모델 자기오라클 K-Plan: HeldOut50 b=0, c=0으로 실험 격리">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-d29922?style=flat-square" alt="라이선스: Apache-2.0"></a>
 </p>
 
@@ -52,7 +52,8 @@
 | 주장 | 근거 | 원자료 |
 | --- | --- | --- |
 | **격리 다언어 검증·수리 하네스** (Python `pytest` + JavaScript `node --test`) | `Run 1`: 픽스처 후보에서 히든 테스트 `10/10` 통과 (앵커 `1/10`, 후보군 오라클 `6/10`), 역전 `0` | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
-| **Auto-Salvage** (턴 한도에 걸린 공개 통과 워크스페이스 회수) | 16 GB GPU `Qwen4-35B-A3B IQ3_XXS` `Hard16`: 순정 `A_base` `6/16` → `A_base + Auto-Salvage` `10/16` | [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **Auto-Salvage (0-비용 턴 한도 구제)** | 블라인드 `HeldOut50` (16 GB `Qwen4 IQ3_XXS`): `36/50 → 44/50 (88.0%)`, `b=8, c=0`, `p=0.0078`, 비용 `1.00×`; `Hard16` 통합 (`n=66`): `42/66 → 54/66 (+18.2 pp, p=0.00049)` | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) · [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **3비트 16 GB vs 8비트 48 GB 교차 재현** | `HeldOut50` `ho_01..21` 동일 대조: 3비트 `IQ3_XXS` `18/21 (85.7%)` = 8비트 `UD-Q8_K_XL` `18/21 (85.7%)` (`p=1.0`), 앵커 속도 `2.85×` | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
 | **AST 하드코딩 방지 게이트** | `arc191_c`에서 승격된 CEGIS 수리의 4항목 룩업 테이블 탐지 (`rejected_hardcoding_overfit`) | [`stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json) |
 | **모델 비의존 `BackendCapabilities`** | 비루프 `Qwen4-35B-A3B`에서 프로토콜 오류 `0`건 (`loop_passes` 미전송, 두 실행 합계 LLM 호출 `93`회) | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
 | **원본 저장소 수정 `0`건** | 두 라이브 실행 모두 `10/10` 저장소 무수정, 모든 검사는 임시 복사본에서 실행 | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
@@ -94,6 +95,11 @@ flotris-apex \
 - **확증 편향 없는 독립 반례 검증**: 반례·메타모픽 테스트 생성기에는 후보 패치를 노출하지 않고 이슈/명세와 수정 전 저장소만 제공합니다. 모든 후보가 실패한 테스트는 CodeT 필터로 폐기합니다.
 - **Strict Pareto CEGIS + 만장일치 실패 구제 + 하드코딩 방지 게이트**: **공개 테스트 통과 + 회귀 0건 + 통과 수 엄격 증가**를 모두 만족하고 실패 테스트 리터럴을 외워 넣지 않은 수리만 승격합니다.
 - **실험적 기능 · 다후보 선택**: 한 서버에서 요청 파라미터만 바꿔 최대 3후보(`A_base`, `B_*`, `C_diverse`)를 만들고, 동점이면 Differential 동점 해소가 **동점 후보 전원**을 같은 Differential 테스트로 평가합니다. 번들 실행에서 `A_base + Auto-Salvage` 대비 순증은 `+0`입니다(위 표 참고).
+
+**`v0.3.0` 변경 사항 (모델 특화 분리 및 삭제 규칙 집행):**
+- **어댑터 모듈 분리**: 공용 커널 `fn_adapter/flotris_core.py`(`CounterexamplePacket <= 2048 B`, `Ledger`, `AtomicCheckpoint`), 루프형 `Qwen 3.8` 단계 경계 제어기 `fn_adapter/flotris_q38.py`(`StageBoundaryDepthController`, `StateEpoch`), 비루프 `Qwen4` 어댑터 `fn_adapter/flotris_q4.py`로 완전 격리(AST import 테스트로 상호 의존성 차단).
+- **1.00× `Auto-Salvage` 기본 승격 (`run_q4_auto_salvage`)**: 블라인드 `HeldOut50` (`n=50`) + `Hard16` (`n=16`) 통합 `n=66`에서 `+12건 (+18.2 pp, p=0.00049, 역전 0)`을 추가 GPU 비용 `0s`로 확인. 반면 동일 모델 자기생성 `Oracle-First K-Plan`은 `b=0, c=0`, 비용 `3.33×`(오탐 에스컬레이션 `82.4%`)로 삭제 규칙을 집행해 기본 비활성화(`Q4KPlanConfig()`)하고 `Q4KPlanConfig.experimental_v13()` / `Q4KPlanConfig.external_oracle_kplan()`로 명시적 격리.
+- **블라인드 `HeldOut50` 벤치마크 스위트**: `Hard16`과 교집합 0인 신규 멀티파일 Python 과제 50개(동결 SHA-256 매니페스트 [`outputs/heldout50_manifest.json`](outputs/heldout50_manifest.json)) 및 정확 양측 McNemar 페어드 평가기(`python -m fn_adapter.bench_heldout50`).
 
 **`v0.2.0-beta.1` 변경 사항 (릴리스 하드닝):**
 - **APEX HTTP 엔드포인트 기본 비활성 + 인증**: `/fn-proxy/apex-verify`, `/fn-proxy/apex-repo-verify`는 프록시를 `--enable-apex-http`로 시작하지 않으면 `403`을 반환합니다. 활성화하면 `Authorization: Bearer $FLOTRIS_APEX_TOKEN`(`401`), `Content-Type: application/json`(`415`), 브라우저 `Origin` 헤더 없음(`403`)을 모두 만족해야 합니다. 테스트 명령은 셸 없이 실행되고, 셸 메타문자는 `400`으로 거부되며, 허용 목록에 있는 환경 변수만 전달됩니다(`STRATA_API_KEY`, `FLOTRIS_APEX_TOKEN`, `AWS_*` 등 미전달). [RUNBOOK.md](RUNBOOK.md#3-security-model) 참고.
@@ -320,11 +326,24 @@ flotris-proxy \
 - **정직한 요인 분해 공시**: 순정 기준선(`6/16`) 대비 `+4` 순증(`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`)은 전량 **Auto-Salvage**(턴 한도 도달 시 공개 통과 워크스페이스 자동 구제) 기여다. `A_base + Auto-Salvage (10/16)` 위에 3후보 선택·CEGIS가 더한 순증은 **`+0`**이었다(역전 `0`건; 오라클 누락 1건 `exact_poly_gcd`). 주목할 점으로 16 GB VRAM의 35B `IQ3_XXS`가 기존 48 GB 125B `Qwen 3.8 IQ3_S`에서 `0/3` 실패했던 `sliding_quantile_heap`을 통과하며 `hard10`을 `8/10 (80.0%)` 동률로 맞췄고, `unseen6` OOD는 125B(`4/6`) 대비 `2/6`이었다.
 - **`exact_poly_gcd` 정정 (3자 동점 버그, `v0.2.0-beta.1`에서 수정)**: 3후보 모두 유효 생성 명세 테스트에서 `20/20` 동점이었다. 당시 Differential 동점 해소는 `tied[:2]`만 비교해 `A_base`와 `C_diverse`만 Differential 테스트에서 각각 `+6`(각 `26`)을 받았고, 유일하게 히든 테스트를 통과한 `B_analytical`은 Differential 평가에서 빠져 `20`에 머물렀다. 그 결과 앵커 `A_base`가 유지되어 히든 테스트에 실패했다. `v0.2.0-beta.1`은 동점 후보 전원을 같은 Differential 테스트로 평가한다. 수정 후 이 실행을 다시 하지는 않았으므로 위 `10/16` 결과는 그대로다.
 
+### 4. Phase D · 블라인드 `HeldOut50` 페어드 검증 및 삭제 규칙 집행 (`Qwen4-35B-A3B`, 동결 솔버 `2fc13dd`)
+
+> **무오염 설계**: `flotris_q4` 코드를 보지 않는 두 독립 모델 계열이 각 25개씩 작성한 50개 멀티파일 Python 과제(`ho_01_*`..`ho_50_*`, `Hard16` 교집합 `0`, 동결 매니페스트 [`outputs/heldout50_manifest.json`](outputs/heldout50_manifest.json)). 모든 공개·히든 테스트는 오직 `api.evaluate`만 import하며, 동일 앵커 롤아웃 위에서 `A_anchor`와 `flotris_q4` v1.3을 쌍대 채점하고 정확 양측 이항 McNemar 검정으로 판정한다.
+
+| 하드웨어 / 양자화 | 범위 | `A_anchor` Strict | **`A_anchor + Auto-Salvage`** | `flotris_q4` v1.3 *(자기오라클 K-Plan)* | `Auto-Salvage` vs Strict (`b/c`, `p`) | `v1.3` vs Salvage (`b/c`, `p`, 비용) | 원자료 |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| **16 GB (`RTX 3070 Ti + 3070`) · `IQ3_XXS`** | **`50/50`** | `36/50 (72.0%)` | **`44/50 (88.0%)`** | `44/50 (88.0%)` | **`+8 / 0` (`p = 0.0078`, `1.00×`)** | `0 / 0` (`p = 1.000`, `3.33×` / `228.5s`) | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) |
+| **48 GB (`2× RTX 3090`) · `UD-Q8_K_XL`** | `21/50` *(앞 21)* | `16/21 (76.2%)` | **`18/21 (85.7%)`** | `18/21 (85.7%)` | `+2 / 0` (`1.00×`) | `0 / 0` (`p = 1.000`, `2.72×` / `532.3s`) | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
+| **통합 `Hard16 + HeldOut50` (`IQ3_XXS`)** | **`66/66`** | `42/66 (63.6%)` | **`54/66 (81.8%)`** | `54/66 (81.8%)` | **`+12 / 0` (`+18.2 pp`, `p = 0.00049`)** | 삭제 규칙 집행 | 통합 집계 |
+
+- **자기오라클 K-Plan 격리 사유**: `HeldOut50`에서 총 `34/50` 문항이 에스컬레이션되었으나, 그중 **`28/34 (82.4%)`가 이미 히든 테스트를 통과한 정답 코드에 대한 자기 오라클 오탐**이었다. Strict Pareto + `min_pareto_gain=2`로 역전은 `0`건으로 막았지만, 실제 실패 6문항(`ho_04`, `ho_11`, `ho_18`, `ho_24`, `ho_28`, `ho_37`) 중 동일 모델 반례로 구출된 문항은 `0`건이었다.
+- **양자화 동률 재현**: 동일한 `ho_01..21` 21문항에서 3비트 `IQ3_XXS`(`18/21`, 앵커 평균 `68.6s`)와 8비트 `UD-Q8_K_XL`(`18/21`, 앵커 평균 `195.9s`)이 정확히 동률(`p=1.0`, `ho_05` vs `ho_18` 1건씩 상쇄)이었고, 3비트 쪽이 `2.85×` 빠르고 VRAM을 1/3만 사용했다.
+
 ---
 
 ## 기여 안내
 
-**FLoTriS**는 현재 `v0.2.0-beta.1` (`0.2.0b1`) 단계이며([CHANGELOG.md](CHANGELOG.md)), 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
+**FLoTriS**는 현재 `v0.3.0` 단계이며([CHANGELOG.md](CHANGELOG.md)), 실전 검증 리포트와 코드 기여(Issue / PR)를 모두 환영합니다.
 
 ### 우선 환영하는 기여 분야
 1. **다양한 하드웨어 · 양자화 검증 리포트**: `IQ3_S` 외 `UD-Q4_K_XL`, `IQ2_XS` 및 단일 GPU(`RTX 4090/5090`, `RTX PRO 6000`, `A100/H100/H200`)에서의 속도·정확도·메모리 실측 공유.

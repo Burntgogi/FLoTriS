@@ -13,7 +13,7 @@
   An OpenAI-compatible policy proxy (<code>flotris-proxy</code>) plus an isolated patch-verification and repair harness (<code>flotris-apex</code>) for Python and JavaScript repositories, usable with looped <code>Qwen 3.8</code> or any non-looped OpenAI-compatible backend.
 </p>
 
-<p align="center"><code>v0.2.0-beta.1</code> (<code>0.2.0b1</code>) · release-hardening beta</p>
+<p align="center"><code>v0.3.0</code> · model-specialized adapters &amp; blind <code>HeldOut50</code> verification</p>
 
 <p align="center">
   Built by <strong>Serio</strong> · Powered by
@@ -24,12 +24,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v0.2.0--beta.1-1f6feb?style=flat-square" alt="Version v0.2.0-beta.1">
+  <img src="https://img.shields.io/badge/Version-v0.3.0-1f6feb?style=flat-square" alt="Version v0.3.0">
+  <img src="https://img.shields.io/badge/Auto--Salvage%20(n%3D66%20pooled)-%2B18.2%20pp%20(p%3D0.00049%2C%201.00%C3%97)-2ea043?style=flat-square" alt="Auto-Salvage pooled n=66: +18.2 pp, p=0.00049, 1.00x cost">
+  <img src="https://img.shields.io/badge/Blind%20HeldOut50%20(16GB%20IQ3__XXS)-36%2F50%20%E2%86%92%2044%2F50%20(88%25)-2ea043?style=flat-square" alt="Blind HeldOut50 on 16GB IQ3_XXS: 36/50 to 44/50 (88%)">
   <img src="https://img.shields.io/badge/Verify%20%26%20Repair%20Harness%20(Py%20%2B%20JS)-Run%201%2010%2F10-2ea043?style=flat-square" alt="Isolated multi-language verification and repair harness: Run 1 10/10">
-  <img src="https://img.shields.io/badge/Auto--Salvage%20(16GB%20Qwen4%20IQ3__XXS)-6%2F16%20%E2%86%92%2010%2F16-2ea043?style=flat-square" alt="Auto-Salvage 6/16 to 10/16 on 16GB Qwen4 IQ3_XXS">
   <img src="https://img.shields.io/badge/BackendCapabilities-0%20protocol%20errors%20(non--looped%20Qwen4)-8957e5?style=flat-square" alt="BackendCapabilities: 0 protocol errors on non-looped Qwen4">
-  <img src="https://img.shields.io/badge/Source%20Repo%20Mutation-0-8957e5?style=flat-square" alt="0 source repository mutation">
-  <img src="https://img.shields.io/badge/Multi--Candidate%20Selection-Experimental%20(%2B0%20net)-d29922?style=flat-square" alt="Multi-candidate selection: experimental, +0 net gain on bundled runs">
+  <img src="https://img.shields.io/badge/Same--Model%20Self--Oracle%20K--Plan-Quarantined%20(b%3D0%2C%20c%3D0)-d29922?style=flat-square" alt="Same-model self-oracle K-Plan quarantined after b=0, c=0 on HeldOut50">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-d29922?style=flat-square" alt="License: Apache-2.0"></a>
 </p>
 
@@ -52,7 +52,8 @@ Every claim in this table can be checked against a raw artifact committed in [`o
 | Claim | Evidence | Artifact |
 | --- | --- | --- |
 | **Isolated multi-language verification & repair harness** (Python `pytest` + JavaScript `node --test`) | `Run 1`: `10/10` hidden-test pass from fixture candidates (anchor `1/10`, pool oracle `6/10`), `0` reversals | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
-| **Auto-Salvage** (recovers public-passing workspaces when an agent hits the turn cap) | `Hard16` on a 16 GB GPU, `Qwen4-35B-A3B IQ3_XXS`: strict `A_base` `6/16` → `A_base + Auto-Salvage` `10/16` | [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **Auto-Salvage (zero-overhead turn-cap recovery)** | Blind `HeldOut50` (16 GB `Qwen4 IQ3_XXS`): `36/50 → 44/50 (88.0%)`, `b=8, c=0`, `p=0.0078`, `1.00×` cost; pooled with `Hard16` (`n=66`): `42/66 → 54/66 (+18.2 pp, p=0.00049)` | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) · [`qwen4_35b_iq3xxs_hard16_eval.json`](outputs/qwen4_35b_iq3xxs_hard16_eval.json) |
+| **3-bit 16 GB vs 8-bit 48 GB replication** | Head-to-head on `HeldOut50` `ho_01..21`: 3-bit `IQ3_XXS` `18/21 (85.7%)` = 8-bit `UD-Q8_K_XL` `18/21 (85.7%)` (`p=1.0`), `2.85×` faster anchor | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
 | **AST anti-hardcoding gate** | Flags the 4-entry lookup table in `arc191_c`'s promoted CEGIS repair (`rejected_hardcoding_overfit`) | [`stratified40_special_judge_regrade.json`](outputs/stratified40_special_judge_regrade.json) |
 | **Model-agnostic `BackendCapabilities`** | `0` protocol errors on the non-looped `Qwen4-35B-A3B` (no `loop_passes` sent; `93` LLM calls across both runs) | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
 | **`0` source repository mutation** | `10/10` repos unmodified in both live runs; all checks run in temporary copies | [`qwen4_35b_multilang_pr_eval.json`](outputs/qwen4_35b_multilang_pr_eval.json) |
@@ -95,6 +96,11 @@ An independent verification pipeline invoked explicitly for multi-file bugs and 
 - **Zero-Confirmation-Bias Counterexamples**: Synthesizes edge-case and metamorphic/property tests strictly from the issue/spec and pre-edit base repo, without showing candidate diffs. Tests that every candidate fails are discarded by the CodeT filter.
 - **Strict Pareto CEGIS + Unanimous-Failure Rescue + Anti-Hardcoding Gate**: Repairs failing code in one pass and promotes it only with **public tests passing + 0 regressions + a strict pass-count increase**, and only if the repair does not memorise failing-test literals.
 - **Experimental · Multi-Candidate Selection**: Up to 3 candidates (`A_base`, `B_*`, `C_diverse`) generated by switching per-request parameters on one server; ties are resolved with a Differential Tie-Breaker that evaluates **every** tied candidate on the same differential suite. Net gain over `A_base + Auto-Salvage` on the bundled runs is `+0` (see above).
+
+**New in `v0.3.0` (model-specialized separation & deletion rule):**
+- **Isolated adapter modules**: Split shared primitives into `fn_adapter/flotris_core.py` (`CounterexamplePacket <= 2048 B`, `Ledger`, `AtomicCheckpoint`), looped `Qwen 3.8` stage-boundary depth control into `fn_adapter/flotris_q38.py` (`StageBoundaryDepthController`, `StateEpoch`), and non-looped `Qwen4` execution into `fn_adapter/flotris_q4.py` (enforced by AST module-isolation tests).
+- **1.00× `Auto-Salvage` default (`run_q4_auto_salvage`)**: Blind `HeldOut50` (`n=50`) plus `Hard16` (`n=16`) confirmed `+12/66 (+18.2 pp, p=0.00049, 0 reversals)` at `1.00×` GPU cost. Same-model self-generated `Oracle-First K-Plan` yielded `b=0, c=0` at `3.33×` cost (`82.4%` false-alarm escalations) and is now disabled by default (`Q4KPlanConfig()`), remaining opt-in via `Q4KPlanConfig.experimental_v13()` or `Q4KPlanConfig.external_oracle_kplan()`.
+- **Blind `HeldOut50` benchmark suite**: 50 fresh multi-file Python tasks (`0` overlap with `Hard16`, frozen SHA-256 manifest [`outputs/heldout50_manifest.json`](outputs/heldout50_manifest.json)) with exact two-sided McNemar paired evaluation (`python -m fn_adapter.bench_heldout50`).
 
 **New in `v0.2.0-beta.1` (release hardening):**
 - **APEX HTTP endpoints are opt-in and authenticated**: `/fn-proxy/apex-verify` and `/fn-proxy/apex-repo-verify` return `403` unless the proxy starts with `--enable-apex-http`. Requests then need `Authorization: Bearer $FLOTRIS_APEX_TOKEN` (`401`), `Content-Type: application/json` (`415`) and no browser `Origin` header (`403`). Test commands run without a shell, reject shell metacharacters (`400`), and inherit only an allowlisted environment (no `STRATA_API_KEY`, `FLOTRIS_APEX_TOKEN`, `AWS_*`, ...). See [RUNBOOK.md](RUNBOOK.md#3-security-model).
@@ -321,11 +327,24 @@ flotris-proxy \
 - **Honest Attribution Disclosure**: All `+4` net wins over the strict baseline (`scc_condensation_dag`, `regex_nfa_equiv`, `interval_dp_rollback`, `cron_dst_planner`) came from **Auto-Salvage** recovering valid, public-passing workspaces when the agent hit the turn cap without calling `finish()`. On top of `A_base + Auto-Salvage (10/16)`, multi-candidate selection + CEGIS added **`+0`** (0 reversals; `1` oracle miss on `exact_poly_gcd`).
 - **`exact_poly_gcd` correction (3-way tie bug, fixed in `v0.2.0-beta.1`)**: all 3 candidates tied at `20/20` on the valid generated spec tests. The differential tie-breaker then compared only `tied[:2]`: `A_base` and `C_diverse` each received `+6` from the differential tests (`26` each), while `B_analytical`, the only candidate that passed the hidden tests, was excluded from differential evaluation and stayed at `20`. The anchor `A_base` was kept and failed the hidden tests. `v0.2.0-beta.1` evaluates every tied candidate on the same differential suite. This run has not been repeated with the fix, so the `10/16` result above is unchanged. Notably, this 35B `IQ3_XXS` model on 16 GB VRAM solved `sliding_quantile_heap` (`A_base`), a task that previously failed `0/3` on 125B `Qwen 3.8 IQ3_S`, matching 125B `hard10` at `8/10 (80.0%)` while trailing on `unseen6` OOD (`2/6` vs. `4/6`).
 
+### 4. Phase D · Blind `HeldOut50` Paired Verification & Deletion Rule (`Qwen4-35B-A3B`, Frozen Solver `2fc13dd`)
+
+> **Uncontaminated design**: 50 brand-new multi-file Python tasks (`ho_01_*`..`ho_50_*`, `0` overlap with `Hard16`, frozen manifest [`outputs/heldout50_manifest.json`](outputs/heldout50_manifest.json)) authored blind to `flotris_q4` across two independent non-Qwen model families (`25` + `25`), where every public/hidden test imports only `api.evaluate`. Evaluated paired (`A_anchor` vs `flotris_q4` v1.3 on the exact same anchor rollout) with exact two-sided binomial McNemar tests.
+
+| Hardware / Quantization | Scope | `A_anchor` Strict | **`A_anchor + Auto-Salvage`** | `flotris_q4` v1.3 *(Self-Oracle K-Plan)* | `Auto-Salvage` vs Strict (`b/c`, `p`) | `v1.3` vs Salvage (`b/c`, `p`, Cost) | Artifact |
+| --- | ---: | ---: | ---: | ---: | --- | --- | --- |
+| **16 GB (`RTX 3070 Ti + 3070`) · `IQ3_XXS`** | **`50/50`** | `36/50 (72.0%)` | **`44/50 (88.0%)`** | `44/50 (88.0%)` | **`+8 / 0` (`p = 0.0078`, `1.00×`)** | `0 / 0` (`p = 1.000`, `3.33×` / `228.5s`) | [`qwen4_iq3_heldout50_v13_eval.json`](outputs/qwen4_iq3_heldout50_v13_eval.json) |
+| **48 GB (`2× RTX 3090`) · `UD-Q8_K_XL`** | `21/50` *(head)* | `16/21 (76.2%)` | **`18/21 (85.7%)`** | `18/21 (85.7%)` | `+2 / 0` (`1.00×`) | `0 / 0` (`p = 1.000`, `2.72×` / `532.3s`) | [`qwen4_udq8_heldout21_v13_snapshot.json`](outputs/qwen4_udq8_heldout21_v13_snapshot.json) |
+| **Pooled `Hard16 + HeldOut50` (`IQ3_XXS`)** | **`66/66`** | `42/66 (63.6%)` | **`54/66 (81.8%)`** | `54/66 (81.8%)` | **`+12 / 0` (`+18.2 pp`, `p = 0.00049`)** | Deletion rule enforced | Combined |
+
+- **Why `v1.3` self-oracle K-Plan was quarantined**: On `HeldOut50`, `34/50` tasks escalated, and **`28/34 (82.4%)` were false alarms on already-passing anchor solutions** caused by self-generated oracle over-constraints. Strict Pareto + `min_pareto_gain=2` prevented all regressions (`c=0`), but same-model counterexamples rescued `0/6` true failures (`ho_04`, `ho_11`, `ho_18`, `ho_24`, `ho_28`, `ho_37`).
+- **Quantization parity replicated**: On the identical `ho_01..21` slice, 3-bit `IQ3_XXS` (`18/21`, `68.6s` mean anchor) tied 8-bit `UD-Q8_K_XL` (`18/21`, `195.9s` mean anchor, `p=1.0`, one swap each: `ho_05` vs `ho_18`) at `2.85×` speed and `1/3` VRAM.
+
 ---
 
 ## Contributing
 
-**FLoTriS** is currently at `v0.2.0-beta.1` (`0.2.0b1`, see [CHANGELOG.md](CHANGELOG.md)). Real-world benchmark reports, bug reports, and pull requests are welcome.
+**FLoTriS** is currently at `v0.3.0` (see [CHANGELOG.md](CHANGELOG.md)). Real-world benchmark reports, bug reports, and pull requests are welcome.
 
 ### Priority Areas
 1. **Cross-Hardware & Quantization Reports**: Throughput, accuracy, and memory measurements on `UD-Q4_K_XL`, `IQ2_XS`, or single-GPU setups (`RTX 4090/5090`, `RTX PRO 6000`, `A100/H100/H200`).
