@@ -192,6 +192,8 @@ flotris-proxy \
 
 ## Usage
 
+> **Security / Sandbox Caveat (Read Before Running on Untrusted Code):** `flotris-apex`, `flotris-hetero`, and `/fn-proxy/apex-*` execute repository test commands and generated tests as normal OS processes. Temporary directory copies, `shell=False`, and environment allowlists protect your working tree and API keys from accidental mutation or leakage, **not** against malicious code. When running on untrusted repositories or third-party oracle bundles, run inside a disposable `--network=none` container/VM and pin external bundles with `--expected-bundle-sha256` (see [RUNBOOK.md §3.4](RUNBOOK.md#34-os-isolation-boundary--disposable-container-execution)).
+
 | Stage / Goal | How to Invoke | Active Behavior |
 | --- | --- | --- |
 | **Stage 1** Plain chat & fast queries | `POST http://127.0.0.1:18091/v1/chat/completions` (default) | `loop_passes=1` full speed (`123–134 tok/s`), `0%` overhead |

@@ -191,6 +191,8 @@ flotris-proxy \
 
 ## 사용법
 
+> **보안 · 샌드박스 주의사항 (외부/비신뢰 코드 실행 전 필독):** `flotris-apex`, `flotris-hetero`, `/fn-proxy/apex-*`는 저장소 테스트 명령과 생성 테스트를 일반 OS 프로세스로 실행합니다. 임시 디렉터리 복사본·`shell=False`·환경변수 allowlist는 작업 트리 보호와 API 키 누출 방지용이며 **OS 샌드박스가 아닙니다**. 출처가 불확실한 저장소나 외부 오라클 번들을 검증할 때는 반드시 `--network=none` 일회용 컨테이너/VM 안에서 실행하고, 외부 번들에는 `--expected-bundle-sha256`으로 신뢰 해시를 고정하세요([RUNBOOK.md §3.4](RUNBOOK.md#34-os-isolation-boundary--disposable-container-execution)).
+
 | 단계 / 목적 | 호출 방식 | 적용 동작 |
 | --- | --- | --- |
 | **1단** 일반 채팅 · 빠른 질의 | `POST http://127.0.0.1:18091/v1/chat/completions` (기본 요청) | `loop_passes=1` 풀스피드 (`123~134 tok/s`), 지연 0% |

@@ -71,13 +71,18 @@ DEFAULT_PROXY_TOKEN_ENV = "FLOTRIS_PROXY_TOKEN"
 APEX_MAX_REQUEST_BYTES = 16 << 20  # 16 MiB cap on APEX request bodies (HTTP 413 beyond it)
 PROXY_MAX_REQUEST_BYTES = 32 << 20  # 32 MiB default cap on general proxy request bodies
 UPSTREAM_TIMEOUT_S = 600.0
-ALLOWED_EXACT_PROXY_PATHS = frozenset({
+ALLOWED_GET_EXACT_PATHS = frozenset({
     "/health",
     "/models",
-    "/chat/completions",
     "/fn-proxy/stats",
+})
+ALLOWED_GET_PREFIXES = ("/v1/", "/fn-proxy/raw/")
+ALLOWED_POST_EXACT_PATHS = frozenset({
+    "/chat/completions",
     *APEX_HTTP_PATHS,
 })
+ALLOWED_POST_PREFIXES = ("/v1/",)
+ALLOWED_EXACT_PROXY_PATHS = ALLOWED_GET_EXACT_PATHS | ALLOWED_POST_EXACT_PATHS
 ALLOWED_PROXY_PREFIXES = ("/v1/", "/fn-proxy/raw/")
 
 
@@ -94,20 +99,62 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
-def validate_proxy_path(raw_path: str) -> tuple[bool, str]:
-    """Validate and allowlist proxy request paths before forwarding to upstream."""
-    if not raw_path or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path):
-        return False, "invalid_path"
+def canonical_proxy_target(raw_path: str, method: Optional[str] = None) -> tuple[bool, str, str]:
+    """Validate and canonicalize a proxy request target `(ok, route_or_err, forward_target)`.
+
+    Rejects control chars, backslashes, double slashes, encoded slashes/backslashes,
+    multi-layer percent-encoding, and `.`/`..` path segments so the proxy and upstream
+    cannot disagree on routing. When `method` is provided, enforces method/route pairs.
+    """
+    if not raw_path or not raw_path.startswith("/"):
+        return False, "invalid_path", ""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path) or "\\" in raw_path or "#" in raw_path:
+        return False, "invalid_path", ""
+    raw_path_only = raw_path.split("?", 1)[0]
+    if "//" in raw_path_only:
+        return False, "invalid_path", ""
     parts = urllib.parse.urlsplit(raw_path)
-    if parts.scheme or parts.netloc:
-        return False, "invalid_path"
+    if parts.scheme or parts.netloc or parts.fragment:
+        return False, "invalid_path", ""
     route = parts.path
+    if not route.startswith("/") or "//" in route:
+        return False, "invalid_path", ""
+    low_route = route.lower()
+    if "%2f" in low_route or "%5c" in low_route or "%00" in low_route:
+        return False, "invalid_path", ""
     decoded = urllib.parse.unquote(route)
-    if any(seg == ".." for seg in route.split("/")) or any(seg == ".." for seg in decoded.split("/")):
-        return False, "invalid_path"
-    if route in ALLOWED_EXACT_PROXY_PATHS or any(route.startswith(p) for p in ALLOWED_PROXY_PREFIXES):
-        return True, route
-    return False, "disallowed_path"
+    if urllib.parse.unquote(decoded) != decoded:
+        # Reject repeated/nested percent-encoding (e.g., %252e%252e).
+        return False, "invalid_path", ""
+    if "\\" in decoded or any(ord(ch) < 32 or ord(ch) == 127 for ch in decoded):
+        return False, "invalid_path", ""
+    if any(seg in ("..", ".") for seg in route.split("/")) or any(seg in ("..", ".") for seg in decoded.split("/")):
+        return False, "invalid_path", ""
+
+    in_get = route in ALLOWED_GET_EXACT_PATHS or any(route.startswith(p) for p in ALLOWED_GET_PREFIXES)
+    in_post = route in ALLOWED_POST_EXACT_PATHS or any(route.startswith(p) for p in ALLOWED_POST_PREFIXES)
+    if method is not None:
+        m = method.upper()
+        if m == "GET":
+            if not in_get:
+                return False, ("method_not_allowed" if in_post else "disallowed_path"), ""
+        elif m == "POST":
+            if not in_post:
+                return False, ("method_not_allowed" if in_get else "disallowed_path"), ""
+        else:
+            return False, "method_not_allowed", ""
+    else:
+        if not (in_get or in_post):
+            return False, "disallowed_path", ""
+
+    forward_target = f"{route}?{parts.query}" if parts.query else route
+    return True, route, forward_target
+
+
+def validate_proxy_path(raw_path: str, *, method: Optional[str] = None) -> tuple[bool, str]:
+    """Validate and allowlist proxy request paths before forwarding to upstream."""
+    ok, route_or_err, _ = canonical_proxy_target(raw_path, method=method)
+    return ok, route_or_err
 
 
 def _is_timeout_error(exc: BaseException) -> bool:
@@ -376,10 +423,46 @@ def make_handler(state: ProxyState):
                 return False
             return True
 
+        def _raw_request_target(self) -> str:
+            """Return the original request target from `requestline` before BaseHTTPRequestHandler normalization."""
+            reqline = getattr(self, "requestline", "") or ""
+            parts = reqline.split()
+            if len(parts) >= 2:
+                return parts[1]
+            return self.path
+
+        def _parse_framing(self, *, allow_body: bool) -> tuple[bool, int]:
+            """Enforce unambiguous HTTP/1.1 framing: reject Transfer-Encoding and duplicate/bad Content-Length."""
+            if self.headers.get_all("Transfer-Encoding"):
+                self._send_json(400, {"error": "Transfer-Encoding is not supported"}, close=True)
+                return False, 0
+            cl_values = self.headers.get_all("Content-Length") or []
+            if len(cl_values) > 1:
+                self._send_json(400, {"error": "duplicate Content-Length header"}, close=True)
+                return False, 0
+            if not cl_values:
+                return True, 0
+            raw_len = str(cl_values[0]).strip()
+            if not raw_len or len(raw_len) > 18 or not (raw_len.isascii() and raw_len.isdigit()):
+                self._send_json(400, {"error": "invalid Content-Length"}, close=True)
+                return False, 0
+            try:
+                length = int(raw_len)
+            except ValueError:
+                self._send_json(400, {"error": "invalid Content-Length"}, close=True)
+                return False, 0
+            if not allow_body and length > 0:
+                self._send_json(400, {"error": "request body not allowed for this method"}, close=True)
+                return False, 0
+            return True, length
+
         def do_GET(self) -> None:
-            ok_path, route_or_err = validate_proxy_path(self.path)
+            ok_frame, _ = self._parse_framing(allow_body=False)
+            if not ok_frame:
+                return
+            ok_path, route_or_err, forward_target = canonical_proxy_target(self._raw_request_target(), method="GET")
             if not ok_path:
-                code = 400 if route_or_err == "invalid_path" else 404
+                code = 400 if route_or_err == "invalid_path" else (405 if route_or_err == "method_not_allowed" else 404)
                 self._send_json(code, {"error": f"proxy path rejected: {route_or_err}"})
                 return
             if route_or_err != "/health" and not self._proxy_authorized():
@@ -397,21 +480,15 @@ def make_handler(state: ProxyState):
                 else:
                     self._send_json(200, {"handle": handle, "content": raw})
                 return
-            self._forward_raw("GET", None)
+            self._forward_raw("GET", None, target=forward_target)
 
         def do_POST(self) -> None:
-            raw_len = self.headers.get("Content-Length", "0")
-            try:
-                length = int(str(raw_len).strip())
-            except (TypeError, ValueError):
-                self._send_json(400, {"error": "invalid Content-Length"}, close=True)
+            ok_frame, length = self._parse_framing(allow_body=True)
+            if not ok_frame:
                 return
-            if length < 0:
-                self._send_json(400, {"error": "invalid Content-Length"}, close=True)
-                return
-            ok_path, route_or_err = validate_proxy_path(self.path)
+            ok_path, route_or_err, forward_target = canonical_proxy_target(self._raw_request_target(), method="POST")
             if not ok_path:
-                code = 400 if route_or_err == "invalid_path" else 404
+                code = 400 if route_or_err == "invalid_path" else (405 if route_or_err == "method_not_allowed" else 404)
                 self._send_json(code, {"error": f"proxy path rejected: {route_or_err}"}, close=True)
                 return
             route = route_or_err
@@ -435,17 +512,17 @@ def make_handler(state: ProxyState):
                 return
             raw_body = self.rfile.read(length) if length > 0 else b""
             if route not in ("/v1/chat/completions", "/chat/completions"):
-                self._forward_raw("POST", raw_body)
+                self._forward_raw("POST", raw_body, target=forward_target)
                 return
 
             try:
                 req_json = json.loads(raw_body.decode("utf-8"))
             except Exception:
-                self._forward_raw("POST", raw_body)
+                self._forward_raw("POST", raw_body, target=forward_target)
                 return
 
             if not isinstance(req_json, dict):
-                self._forward_raw("POST", raw_body)
+                self._forward_raw("POST", raw_body, target=forward_target)
                 return
             is_stream = bool(req_json.get("stream", False))
             tools_allowed = request_allows_tools(req_json)
@@ -503,11 +580,11 @@ def make_handler(state: ProxyState):
                     state.stats["adaptive_error_boosts"] += 1
 
             if is_stream:
-                self._forward_stream("POST", mod_bytes, scope, tel, schemas)
+                self._forward_stream("POST", mod_bytes, scope, tel, schemas, target=forward_target)
                 return
 
             t0 = time.monotonic()
-            status, resp_headers, resp_bytes = self._upstream_call("POST", mod_bytes)
+            status, resp_headers, resp_bytes = self._upstream_call("POST", mod_bytes, target=forward_target)
             dt = time.monotonic() - t0
             repaired = 0
             if status == 200 and schemas is not None:
@@ -819,8 +896,8 @@ def make_handler(state: ProxyState):
                 return f"Bearer {state.api_key}"
             return None
 
-        def _upstream_call(self, method: str, body: Optional[bytes]):
-            url = f"{state.upstream_url}{self.path}"
+        def _upstream_call(self, method: str, body: Optional[bytes], *, target: str):
+            url = f"{state.upstream_url}{target}"
             headers = {"Content-Type": "application/json"}
             auth = self._auth_header()
             if auth:
@@ -837,16 +914,16 @@ def make_handler(state: ProxyState):
                 code, err = _upstream_error_payload(e)
                 return code, {"Content-Type": "application/json"}, err
 
-        def _forward_raw(self, method: str, body: Optional[bytes]) -> None:
-            status, headers, data = self._upstream_call(method, body)
+        def _forward_raw(self, method: str, body: Optional[bytes], *, target: str) -> None:
+            status, headers, data = self._upstream_call(method, body, target=target)
             self.send_response(status)
             self.send_header("Content-Type", headers.get("Content-Type", "application/json"))
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
-        def _forward_stream(self, method, body, scope, tel, schemas):
-            url = f"{state.upstream_url}{self.path}"
+        def _forward_stream(self, method, body, scope, tel, schemas, *, target: str):
+            url = f"{state.upstream_url}{target}"
             headers = {"Content-Type": "application/json"}
             auth = self._auth_header()
             if auth:

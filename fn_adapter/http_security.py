@@ -63,18 +63,15 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
-_ORIG_URLOPEN = urllib.request.urlopen
 
 
 def safe_urlopen(req: str | urllib.request.Request, *, timeout: float | None = None) -> Any:
-    """Open an HTTP(S) URL/Request while preventing Python 3.11 cross-host credential leakage.
+    """Open an HTTP(S) URL/Request through `_SAFE_OPENER` to prevent Python 3.11 cross-host
+    credential leakage and HTTPS->HTTP downgrades.
 
-    Respects test monkeypatches applied directly to `urllib.request.urlopen`.
+    Always delegates to `_SAFE_OPENER.open` regardless of process-wide `urllib.request.urlopen`
+    wrappers. Tests should inject doubles at `fn_adapter.http_security._SAFE_OPENER.open`.
     """
-    if urllib.request.urlopen is not _ORIG_URLOPEN:
-        if timeout is None:
-            return urllib.request.urlopen(req)
-        return urllib.request.urlopen(req, timeout=timeout)
     if timeout is None:
         return _SAFE_OPENER.open(req)
     return _SAFE_OPENER.open(req, timeout=timeout)

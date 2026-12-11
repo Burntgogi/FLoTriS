@@ -308,21 +308,41 @@ def build_oracle_bundle(
     }
 
 
+MAX_ORACLE_BUNDLE_BYTES = 16 << 20  # 16 MiB cap on oracle bundle JSON before reading
+
+
 def load_oracle_bundle(
     path: Path,
     *,
     expected_sha256: str | None = None,
     verify_integrity: bool = True,
+    max_bytes: int = MAX_ORACLE_BUNDLE_BYTES,
 ) -> dict[str, list[tuple[str, str]]]:
     """Load, verify SHA-256 integrity, and AST-validate a heterogeneous oracle bundle.
 
     Fails closed when `verify_integrity=True` (default) if `bundle_sha256` is missing or does
     not match the canonical digest of `oracles`, or if `expected_sha256` does not match.
+    Note: self-contained `bundle_sha256` detects accidental corruption only; supply an
+    independently pinned `expected_sha256` when loading untrusted bundles.
     """
-    data = json.loads(path.read_text(encoding="utf-8"))
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"oracle bundle exceeds {max_bytes} bytes ({size} bytes)")
+    raw_bytes = path.read_bytes()
+    if len(raw_bytes) > max_bytes:
+        raise ValueError(f"oracle bundle exceeds {max_bytes} bytes ({len(raw_bytes)} bytes)")
+    data = json.loads(raw_bytes.decode("utf-8"))
+    if not isinstance(data, Mapping):
+        raise ValueError("oracle bundle root must be a JSON object")
     raw = data.get("oracles")
     if not isinstance(raw, Mapping):
         raise ValueError("oracle bundle missing valid 'oracles' mapping")
+    for tid, items in raw.items():
+        if not isinstance(tid, str) or not isinstance(items, list):
+            raise ValueError(f"oracle bundle entry for {tid!r} must be a list")
+        for item in items:
+            if not isinstance(item, Mapping) or not isinstance(item.get("name"), str) or not isinstance(item.get("source"), str):
+                raise ValueError(f"oracle bundle item for {tid!r} must have string 'name' and 'source'")
     computed = hashlib.sha256(
         json.dumps(raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -340,11 +360,11 @@ def load_oracle_bundle(
     for tid, items in raw.items():
         pairs: list[tuple[str, str]] = []
         for item in items:
-            nm = str(item["name"])
-            src = str(item["source"])
+            nm = item["name"]
+            src = item["source"]
             if _violates_oracle_hygiene(src) is None:
                 pairs.append((nm, src))
-        out[str(tid)] = pairs
+        out[tid] = pairs
     return out
 
 
@@ -683,7 +703,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--generate-bundle", type=Path, default=None, help="Synthesize & seal a blind oracle bundle via external HTTP model.")
     p.add_argument("--eval-live", action="store_true", help="Run paired live heterogeneous oracle evaluation.")
     p.add_argument("--oracle-bundle", type=Path, default=None, help="Path to sanitized oracle bundle JSON.")
-    p.add_argument("--expected-bundle-sha256", type=str, default=None, help="Optional pinned SHA-256 digest required for --oracle-bundle.")
+    p.add_argument(
+        "--expected-bundle-sha256",
+        type=str,
+        default=None,
+        help="Pinned SHA-256 digest required for --oracle-bundle (recommended/required for untrusted bundles).",
+    )
     p.add_argument("--oracle-base-url", type=str, default="", help="External OpenAI-compatible endpoint for runtime blind oracle synthesis.")
     p.add_argument("--oracle-model", type=str, default="", help="External model id for runtime blind oracle synthesis.")
     p.add_argument("--oracle-api-key-env", type=str, default="FLOTRIS_ORACLE_API_KEY", help="Env var holding external oracle API key.")

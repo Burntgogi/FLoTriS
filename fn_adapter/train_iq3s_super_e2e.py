@@ -275,8 +275,10 @@ def run_strata_tap_via_server(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    from .http_security import safe_urlopen
+
     t0 = time.monotonic()
-    with urllib.request.urlopen(req, timeout=180) as resp:
+    with safe_urlopen(req, timeout=180) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     dt = time.monotonic() - t0
     for pat in ("*.f32", "*.f16"):

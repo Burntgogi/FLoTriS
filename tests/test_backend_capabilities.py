@@ -157,7 +157,9 @@ def _capture_urlopen(monkeypatch, sink: list, content: str = "```python\nprint(1
                    "usage": {"completion_tokens": 3, "prompt_tokens": 2}}
         return _FakeResp(json.dumps(payload).encode("utf-8"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", _fake)
+    from fn_adapter import http_security
+
+    monkeypatch.setattr(http_security._SAFE_OPENER, "open", _fake)
 
 
 def test_upstream_call_openai_chat_zero_leakage_for_qwen4_and_exact_qwen38(monkeypatch):

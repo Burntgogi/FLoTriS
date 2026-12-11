@@ -55,7 +55,9 @@ def _capture_urlopen(monkeypatch, sink: list, content: str, usage: dict | None =
             payload["usage"] = usage
         return _FakeResp(json.dumps(payload).encode("utf-8"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", _fake)
+    from fn_adapter import http_security
+
+    monkeypatch.setattr(http_security._SAFE_OPENER, "open", _fake)
 
 
 # --------------------------------------------------------------------------------------------------

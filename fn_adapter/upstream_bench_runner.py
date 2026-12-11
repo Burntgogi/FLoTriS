@@ -255,7 +255,7 @@ def extract_mc_letter(text: str) -> str | None:
 
 
 def _safe_decompress_zlib(raw: bytes, *, max_bytes: int = LCB_MAX_DECOMPRESSED_BYTES) -> bytes:
-    """Decompress zlib data with an explicit upper bound on expanded size (anti zip-bomb)."""
+    """Decompress a single complete zlib stream with an explicit upper bound (anti zip-bomb)."""
     decomp = zlib.decompressobj()
     out = decomp.decompress(raw, max_bytes + 1)
     if len(out) > max_bytes or decomp.unconsumed_tail:
@@ -263,21 +263,92 @@ def _safe_decompress_zlib(raw: bytes, *, max_bytes: int = LCB_MAX_DECOMPRESSED_B
     tail = decomp.flush(max_bytes + 1 - len(out))
     if len(out) + len(tail) > max_bytes:
         raise ValueError(f"compressed payload exceeds {max_bytes} bytes")
+    if not decomp.eof or decomp.unused_data:
+        raise ValueError("incomplete or trailing compressed stream")
     return out + tail
 
 
 _MARK = object()
+LCB_MAX_PICKLE_OPS = 500_000
+LCB_MAX_PICKLE_STACK = 10_000
+LCB_MAX_PICKLE_MEMO = 100_000
+LCB_MAX_OBJECT_DEPTH = 64
+LCB_MAX_OBJECT_NODES = 500_000
 
 
-def _safe_unpickle_primitive(data: bytes) -> Any:
-    """Decode pickle streams containing ONLY inert Python primitives/containers (never calls `pickle.loads`).
+def _validate_acyclic_primitive(
+    root: Any,
+    *,
+    max_depth: int = LCB_MAX_OBJECT_DEPTH,
+    max_nodes: int = LCB_MAX_OBJECT_NODES,
+) -> None:
+    """Verify the decoded object graph is acyclic, primitive-only, and within depth/node budgets."""
+    nodes = 0
+    active: set[int] = set()
+
+    def _walk(obj: Any, depth: int) -> None:
+        nonlocal nodes
+        nodes += 1
+        if nodes > max_nodes:
+            raise ValueError(f"decoded object graph exceeds {max_nodes} nodes")
+        if depth > max_depth:
+            raise ValueError(f"decoded object nesting exceeds depth {max_depth}")
+        if obj is None or isinstance(obj, (bool, int, float, str, bytes)):
+            return
+        oid = id(obj)
+        if oid in active:
+            raise ValueError("cyclic container detected in pickle stream")
+        active.add(oid)
+        try:
+            if isinstance(obj, (list, tuple)):
+                for item in obj:
+                    _walk(item, depth + 1)
+            elif isinstance(obj, dict):
+                for k, v in obj.items():
+                    if not (k is None or isinstance(k, (bool, int, float, str, bytes, tuple))):
+                        raise ValueError("non-primitive dict key in pickle stream")
+                    _walk(k, depth + 1)
+                    _walk(v, depth + 1)
+            else:
+                raise ValueError(f"disallowed object type in pickle stream: {type(obj).__name__}")
+        finally:
+            active.remove(oid)
+
+    _walk(root, 0)
+
+
+def _safe_unpickle_primitive(
+    data: bytes,
+    *,
+    max_ops: int = LCB_MAX_PICKLE_OPS,
+    max_stack: int = LCB_MAX_PICKLE_STACK,
+    max_memo: int = LCB_MAX_PICKLE_MEMO,
+    max_depth: int = LCB_MAX_OBJECT_DEPTH,
+    max_nodes: int = LCB_MAX_OBJECT_NODES,
+) -> Any:
+    """Decode pickle streams containing ONLY inert, acyclic Python primitives/containers.
 
     Strictly rejects `GLOBAL`, `STACK_GLOBAL`, `REDUCE`, `BUILD`, `NEWOBJ`, `INST`, `OBJ`,
-    `EXT*`, and `PERSID` opcodes so malicious streams can NEVER import modules or execute code.
+    `EXT*`, and `PERSID` opcodes and enforces bounded ops/stack/memo/depth/node budgets so
+    malicious streams can neither execute code nor exhaust CPU/memory via amplification or cycles.
     """
     stack: list[Any] = []
     memo: dict[int, Any] = {}
     stopped = False
+    op_count = 0
+
+    def _push(val: Any) -> None:
+        if len(stack) >= max_stack:
+            raise ValueError(f"pickle stack exceeds {max_stack} entries")
+        stack.append(val)
+
+    def _pop() -> Any:
+        if not stack:
+            raise ValueError("malformed pickle stack underflow")
+        val = stack.pop()
+        if val is _MARK:
+            raise ValueError("unexpected MARK on pickle stack")
+        return val
 
     def _pop_mark() -> list[Any]:
         for idx in range(len(stack) - 1, -1, -1):
@@ -287,7 +358,15 @@ def _safe_unpickle_primitive(data: bytes) -> Any:
                 return items
         raise ValueError("missing MARK in pickle stream")
 
+    def _memo_put(key: int, val: Any) -> None:
+        if key not in memo and len(memo) >= max_memo:
+            raise ValueError(f"pickle memo exceeds {max_memo} entries")
+        memo[key] = val
+
     for op, arg, _pos in pickletools.genops(data):
+        op_count += 1
+        if op_count > max_ops:
+            raise ValueError(f"pickle stream exceeds {max_ops} operations")
         name = op.name
         if name in ("PROTO", "FRAME"):
             continue
@@ -295,19 +374,23 @@ def _safe_unpickle_primitive(data: bytes) -> Any:
             stopped = True
             break
         elif name == "MARK":
-            stack.append(_MARK)
+            _push(_MARK)
         elif name == "POP":
+            if not stack:
+                raise ValueError("malformed pickle stack underflow")
             stack.pop()
         elif name == "POP_MARK":
             _pop_mark()
         elif name == "DUP":
-            stack.append(stack[-1])
+            if not stack or stack[-1] is _MARK:
+                raise ValueError("malformed DUP on pickle stack")
+            _push(stack[-1])
         elif name == "NONE":
-            stack.append(None)
+            _push(None)
         elif name == "NEWTRUE":
-            stack.append(True)
+            _push(True)
         elif name == "NEWFALSE":
-            stack.append(False)
+            _push(False)
         elif name in (
             "INT", "BININT", "BININT1", "BININT2", "LONG", "LONG1", "LONG4",
             "FLOAT", "BINFLOAT",
@@ -315,65 +398,94 @@ def _safe_unpickle_primitive(data: bytes) -> Any:
             "UNICODE", "BINUNICODE", "SHORT_BINUNICODE", "BINUNICODE8",
             "BYTES", "BINBYTES", "SHORT_BINBYTES", "BINBYTES8",
         ):
-            stack.append(arg)
+            _push(arg)
         elif name == "EMPTY_LIST":
-            stack.append([])
+            _push([])
         elif name == "LIST":
-            stack.append(_pop_mark())
+            _push(_pop_mark())
         elif name == "APPEND":
-            val = stack.pop()
-            if not isinstance(stack[-1], list):
+            val = _pop()
+            if not stack or not isinstance(stack[-1], list):
                 raise ValueError("APPEND target is not list")
             stack[-1].append(val)
         elif name == "APPENDS":
             items = _pop_mark()
-            if not isinstance(stack[-1], list):
+            if not stack or not isinstance(stack[-1], list):
                 raise ValueError("APPENDS target is not list")
             stack[-1].extend(items)
         elif name == "EMPTY_TUPLE":
-            stack.append(())
+            _push(())
         elif name == "TUPLE":
-            stack.append(tuple(_pop_mark()))
+            _push(tuple(_pop_mark()))
         elif name == "TUPLE1":
-            stack[-1:] = [(stack[-1],)]
+            a = _pop()
+            _push((a,))
         elif name == "TUPLE2":
-            stack[-2:] = [(stack[-2], stack[-1])]
+            b = _pop()
+            a = _pop()
+            _push((a, b))
         elif name == "TUPLE3":
-            stack[-3:] = [(stack[-3], stack[-2], stack[-1])]
+            c = _pop()
+            b = _pop()
+            a = _pop()
+            _push((a, b, c))
         elif name == "EMPTY_DICT":
-            stack.append({})
+            _push({})
         elif name == "DICT":
             items = _pop_mark()
             if len(items) % 2 != 0:
                 raise ValueError("odd key/value count in DICT")
             d: dict[Any, Any] = {}
             for i in range(0, len(items), 2):
-                d[items[i]] = items[i + 1]
-            stack.append(d)
+                dk = items[i]
+                if not (dk is None or isinstance(dk, (bool, int, float, str, bytes))):
+                    raise ValueError("non-primitive dict key in pickle stream")
+                d[dk] = items[i + 1]
+            _push(d)
         elif name == "SETITEM":
-            v = stack.pop()
-            k = stack.pop()
-            if not isinstance(stack[-1], dict):
+            v = _pop()
+            k = _pop()
+            if not stack or not isinstance(stack[-1], dict):
                 raise ValueError("SETITEM target is not dict")
+            if not (k is None or isinstance(k, (bool, int, float, str, bytes))):
+                raise ValueError("non-primitive dict key in pickle stream")
             stack[-1][k] = v
         elif name == "SETITEMS":
             items = _pop_mark()
-            if len(items) % 2 != 0 or not isinstance(stack[-1], dict):
+            if len(items) % 2 != 0 or not stack or not isinstance(stack[-1], dict):
                 raise ValueError("invalid SETITEMS")
             for i in range(0, len(items), 2):
-                stack[-1][items[i]] = items[i + 1]
+                dk = items[i]
+                if not (dk is None or isinstance(dk, (bool, int, float, str, bytes))):
+                    raise ValueError("non-primitive dict key in pickle stream")
+                stack[-1][dk] = items[i + 1]
         elif name in ("PUT", "BINPUT", "LONG_BINPUT"):
-            memo[int(arg)] = stack[-1]
+            if not stack or stack[-1] is _MARK:
+                raise ValueError("malformed PUT on pickle stack")
+            _memo_put(int(arg), stack[-1])
         elif name == "MEMOIZE":
-            memo[len(memo)] = stack[-1]
+            if not stack or stack[-1] is _MARK:
+                raise ValueError("malformed MEMOIZE on pickle stack")
+            _memo_put(len(memo), stack[-1])
         elif name in ("GET", "BINGET", "LONG_BINGET"):
-            stack.append(memo[int(arg)])
+            k = int(arg)
+            if k not in memo:
+                raise ValueError(f"unknown pickle memo key: {k}")
+            _push(memo[k])
         else:
             raise ValueError(f"disallowed pickle opcode: {name}")
 
-    if not stopped or len(stack) != 1:
+    if not stopped or len(stack) != 1 or stack[0] is _MARK:
         raise ValueError("malformed pickle stream")
-    return stack[0]
+    result = stack[0]
+    _validate_acyclic_primitive(result, max_depth=max_depth, max_nodes=max_nodes)
+    return result
+
+
+def _is_valid_lcb_test_list(obj: Any) -> bool:
+    return isinstance(obj, list) and all(
+        isinstance(x, dict) and all(isinstance(k, str) for k in x) for x in obj
+    )
 
 
 def _decode_lcb_tests_checked(raw: Any) -> tuple[list[dict[str, Any]], bool]:
@@ -384,7 +496,7 @@ def _decode_lcb_tests_checked(raw: Any) -> tuple[list[dict[str, Any]], bool]:
     if raw is None or raw == "" or raw == []:
         return [], True
     if isinstance(raw, list):
-        return raw, True
+        return (raw, True) if _is_valid_lcb_test_list(raw) else ([], False)
     if isinstance(raw, str):
         s = raw.strip()
         if not s or s == "[]":
@@ -392,18 +504,18 @@ def _decode_lcb_tests_checked(raw: Any) -> tuple[list[dict[str, Any]], bool]:
         if s.startswith("["):
             try:
                 obj = json.loads(s)
-                return (obj, True) if isinstance(obj, list) else ([], False)
+                return (obj, True) if _is_valid_lcb_test_list(obj) else ([], False)
             except Exception:
                 return [], False
         try:
             dec = _safe_decompress_zlib(base64.b64decode(s))
             if dec.startswith(b"["):
                 obj = json.loads(dec.decode("utf-8"))
-                return (obj, True) if isinstance(obj, list) else ([], False)
+                return (obj, True) if _is_valid_lcb_test_list(obj) else ([], False)
             obj = _safe_unpickle_primitive(dec)
             if isinstance(obj, str):
                 obj = json.loads(obj)
-            if isinstance(obj, list):
+            if _is_valid_lcb_test_list(obj):
                 return obj, True
             return [], False
         except Exception:
